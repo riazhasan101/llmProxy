@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@LLMProxy/shared/types.js';
+﻿import type { ChatMessage } from '@llmproxy/shared/types.js';
 
 // OpenAI-spec message content can be one of:
 //   - string                        (plain text)
@@ -82,3 +82,4 @@ export function normalizeOutboundContent<T>(payload: T): T {
   }
   return payload;
 }
+

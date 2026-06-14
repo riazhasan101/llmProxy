@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
@@ -6,7 +6,7 @@ import type {
   ChatToolChoice,
   ChatToolDefinition,
   TokenUsage,
-} from '@LLMProxy/shared/types.js';
+} from '@llmproxy/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
 import { contentToString } from '../lib/content.js';
 
@@ -539,3 +539,4 @@ export class GoogleProvider extends BaseProvider {
     return res.status !== 401 && res.status !== 403;
   }
 }
+

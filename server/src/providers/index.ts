@@ -1,4 +1,4 @@
-import type { Platform } from '@LLMProxy/shared/types.js';
+﻿import type { Platform } from '@llmproxy/shared/types.js';
 import type { BaseProvider } from './base.js';
 import { GoogleProvider } from './google.js';
 import { OpenAICompatProvider } from './openai-compat.js';
@@ -56,7 +56,7 @@ register(new OpenAICompatProvider({
   baseUrl: 'https://openrouter.ai/api/v1',
   extraHeaders: {
     'HTTP-Referer': 'http://localhost:3001',
-    'X-Title: LLMProxy',
+    'X-Title': 'LLMProxy',
   },
 }));
 
@@ -210,3 +210,4 @@ export function getAllProviders(): BaseProvider[] {
 export function hasProvider(platform: Platform): boolean {
   return providers.has(platform);
 }
+

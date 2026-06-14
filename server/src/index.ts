@@ -1,4 +1,4 @@
-import './env.js';
+﻿import './env.js';
 import { createApp } from './app.js';
 import { initDb } from './db/index.js';
 import { startHealthChecker } from './services/health.js';
@@ -44,3 +44,4 @@ main().catch((err) => {
   console.error('\n[server] Failed to start:\n  ' + (err?.message ?? err) + '\n');
   process.exit(1);
 });
+

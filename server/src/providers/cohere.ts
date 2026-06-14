@@ -1,8 +1,8 @@
-import type {
+﻿import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
-} from '@LLMProxy/shared/types.js';
+} from '@llmproxy/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
 import { flattenMessageContent } from '../lib/content.js';
 
@@ -91,3 +91,4 @@ export class CohereProvider extends BaseProvider {
     return res.status !== 401 && res.status !== 403;
   }
 }
+

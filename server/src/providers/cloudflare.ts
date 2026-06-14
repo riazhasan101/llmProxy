@@ -1,8 +1,8 @@
-import type {
+﻿import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
-} from '@LLMProxy/shared/types.js';
+} from '@llmproxy/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
 import { contentToString } from '../lib/content.js';
 
@@ -117,3 +117,4 @@ export class CloudflareProvider extends BaseProvider {
     return data.success === true && data.result?.status === 'active';
   }
 }
+

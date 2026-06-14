@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+﻿import crypto from 'crypto';
 import Database from 'better-sqlite3';
 
 const ALGORITHM = 'aes-256-gcm';
@@ -112,3 +112,4 @@ export function maskKey(key: string): string {
   if (key.length <= 8) return '****' + key.slice(-4);
   return key.slice(0, 4) + '...' + key.slice(-4);
 }
+

@@ -1,9 +1,9 @@
-import type {
+﻿import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
   Platform,
-} from '@LLMProxy/shared/types.js';
+} from '@llmproxy/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
 
 /**
@@ -186,3 +186,4 @@ function normalizeChoices(data: ChatCompletionResponse): void {
     }
   }
 }
+
