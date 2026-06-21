@@ -19,20 +19,22 @@ function Centered({ children }: { children: ReactNode }) {
   )
 }
 
-function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login'; onAuthed: () => void }) {
+function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login' | 'signup'; onAuthed: () => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
   const isSetup = mode === 'setup'
+  const [isSignup, setIsSignup] = useState(mode === 'signup')
 
-  async function submit(e: React.FormEvent) {
+ async function submit(e: React.FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError('')
     try {
-      const res = await apiFetch<{ token: string }>(isSetup ? '/api/auth/setup' : '/api/auth/login', {
+      const endpoint = isSetup ? '/api/auth/setup' : isSignup ? '/api/auth/signup' : '/api/auth/login'
+      const res = await apiFetch<{ token: string }>(endpoint, {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       })
@@ -52,11 +54,13 @@ function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login'; onAuthed: () =>
         <span className="font-semibold tracking-tight text-sm">LLMProxy</span>
       </div>
       <div className="rounded-3xl border bg-card p-6">
-        <h1 className="text-base font-medium">{isSetup ? 'Create your account' : 'Sign in'}</h1>
+        <h1 className="text-base font-medium">{isSetup ? 'Create your account' : isSignup ? 'Sign up' : 'Sign in'}</h1>
         <p className="text-xs text-muted-foreground mt-1 mb-4">
           {isSetup
             ? 'Set the email and password that will protect this dashboard.'
-            : 'Sign in to manage your keys, routing, and analytics.'}
+            : isSignup
+              ? 'Create a new account to access the dashboard.'
+              : 'Sign in to manage your keys, routing, and analytics.'}
         </p>
         <form onSubmit={submit} className="space-y-3">
           <div className="space-y-1.5">
@@ -82,9 +86,14 @@ function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login'; onAuthed: () =>
             />
           </div>
           {error && <p className="text-destructive text-xs">{error}</p>}
-          <Button type="submit" className="w-full" disabled={busy || !email || !password}>
-            {busy ? (isSetup ? 'Creating…' : 'Signing in…') : isSetup ? 'Create account' : 'Sign in'}
-          </Button>
+            <Button type="submit" className="w-full" disabled={busy || !email || !password}>
+              {busy ? (isSetup ? 'Creating…' : isSignup ? 'Signing up…' : 'Signing in…') : isSetup ? 'Create account' : isSignup ? 'Sign up' : 'Sign in'}
+            </Button>
+            {!isSetup && (
+              <button type="button" className="w-full text-[11px] text-muted-foreground hover:text-foreground mt-2" onClick={() => setIsSignup(!isSignup)}>
+                {isSignup ? 'Already have an account? Sign in' : "Don't have an account? Sign up"}
+              </button>
+            )}
         </form>
       </div>
     </Centered>

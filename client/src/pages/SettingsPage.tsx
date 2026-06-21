@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/page-header'
-import { Eye, EyeOff, Copy, Check, Users, BarChart3, Settings, Key } from 'lucide-react'
+import { Eye, EyeOff, Copy, Check, Users, BarChart3, Settings, Key, Plus, Pause, Play, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
 interface UserData {
@@ -16,9 +17,23 @@ interface UserData {
   tokens_used_today: number
   tokens_used_month: number
   disabled: number
+  created_at: string
 }
 
 interface ApiKeyData {
+  id: number
+  platform: string
+  label: string
+  maskedKey: string
+  userId: number
+  userEmail: string
+  status: string
+  enabled: boolean
+  paused: boolean
+  createdAt: string
+}
+
+interface UnifiedKeyData {
   apiKey: string
 }
 
@@ -32,21 +47,16 @@ interface FallbackEntry {
   keyCount: number
 }
 
-interface UserListItem {
-  id: number
-  email: string
-  role: string
-  disabled: number
-}
-
 export default function SettingsPage() {
   const navigate = useNavigate()
   const [copied, setCopied] = useState(false)
   const [showKey, setShowKey] = useState(false)
   const [currentUser, setCurrentUser] = useState<UserData | null>(null)
   const [isAdmin, setIsAdmin] = useState(false)
+  const [showAddKey, setShowAddKey] = useState<number | null>(null)
+  const [newKeyForm, setNewKeyForm] = useState({ platform: '', key: '', label: '' })
 
-  const { data: keyData } = useQuery<ApiKeyData>({
+  const { data: keyData } = useQuery<UnifiedKeyData>({
     queryKey: ['unified-key'],
     queryFn: () => apiFetch('/api/settings/api-key'),
   })
@@ -56,9 +66,15 @@ export default function SettingsPage() {
     queryFn: () => apiFetch('/api/user/me'),
   })
 
-  const { data: usersData } = useQuery<{ users: UserListItem[] }>({
+  const { data: usersData, refetch: refetchUsers } = useQuery<{ users: UserData[] }>({
     queryKey: ['admin/users'],
-    queryFn: () => apiFetch('/api/admin/users'),
+    queryFn: () => apiFetch('/api/user-keys/users'),
+    enabled: isAdmin,
+  })
+
+  const { data: keysData, refetch: refetchKeys } = useQuery<ApiKeyData[]>({
+    queryKey: ['admin/keys'],
+    queryFn: () => apiFetch('/api/user-keys'),
     enabled: isAdmin,
   })
 
@@ -90,6 +106,44 @@ export default function SettingsPage() {
   const rpmLimit = currentUser?.rpm_limit ?? 60
   const rpdLimit = currentUser?.rpd_limit ?? 1000
   const todayRequests = userInfo?.usage?.today?.requests ?? 0
+
+  async function toggleKeyPaused(keyId: number, current: boolean) {
+    await apiFetch(`/api/user-keys/${keyId}/pause`, {
+      method: 'PATCH',
+      body: JSON.stringify({ paused: !current }),
+    })
+    refetchKeys()
+  }
+
+  async function deleteKey(keyId: number) {
+    if (confirm('Delete this API key?')) {
+      await apiFetch(`/api/user-keys/${keyId}`, { method: 'DELETE' })
+      refetchKeys()
+    }
+  }
+
+  async function addKey(userId: number) {
+    await apiFetch('/api/user-keys', {
+      method: 'POST',
+      body: JSON.stringify({
+        userId,
+        platform: newKeyForm.platform,
+        key: newKeyForm.key,
+        label: newKeyForm.label,
+      }),
+    })
+    setShowAddKey(null)
+    setNewKeyForm({ platform: '', key: '', label: '' })
+    refetchKeys()
+  }
+
+  async function toggleUserDisabled(userId: number, current: number) {
+    await apiFetch(`/api/user-keys/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ disabled: current ? 0 : 1 }),
+    })
+    refetchUsers()
+  }
 
   return (
     <div className="min-h-screen">
@@ -189,29 +243,124 @@ export default function SettingsPage() {
           </Button>
         </div>
 
-        {/* Admin Users Block */}
+        {/* User Management Block */}
         {isAdmin && (
-          <div className="rounded-3xl border bg-card p-6">
+          <div className="rounded-3xl border bg-card p-6 xl:col-span-2">
             <div className="flex items-center gap-2 mb-4">
               <Users className="size-4" />
-              <h2 className="text-sm font-medium">Admin: Users</h2>
+              <h2 className="text-sm font-medium">User Management</h2>
             </div>
-            <p className="text-xs text-muted-foreground mb-4">
-              {usersData?.users?.length ?? 0} registered user{(usersData?.users?.length ?? 0) === 1 ? '' : 's'}
-            </p>
-            <div className="space-y-2 mb-4">
-              {(usersData?.users ?? []).slice(0, 5).map(u => (
-                <div key={u.id} className="flex items-center justify-between text-sm">
-                  <span className="truncate">{u.email}</span>
-                  <span className={`text-xs ${u.disabled ? 'text-destructive' : 'text-green-600'}`}>
-                    {u.disabled ? 'Disabled' : u.role}
-                  </span>
+
+            <div className="space-y-3 max-h-[400px] overflow-y-auto">
+              {usersData?.users?.map(u => (
+                <div key={u.id} className={`rounded-xl border bg-muted/30 p-3 ${u.disabled ? 'opacity-50' : ''}`}>
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-sm font-medium truncate">{u.email}</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded ${u.role === 'admin' ? 'bg-amber-100 text-amber-700' : 'bg-muted text-muted-foreground'}`}>
+                        {u.role}
+                      </span>
+                    </div>
+                    <div className="flex gap-1 shrink-0">
+                      <Button 
+                        size="sm" 
+                        variant="ghost" 
+                        onClick={() => setShowAddKey(showAddKey === u.id ? null : u.id)}
+                        className="h-7 w-7 p-0"
+                      >
+                        <Plus className="size-3.5" />
+                      </Button>
+                      <Button 
+                        size="sm" 
+                        variant="ghost" 
+                        onClick={() => toggleUserDisabled(u.id, u.disabled)}
+                        className="h-7 w-7 p-0"
+                      >
+                        {u.disabled ? <Play className="size-3.5 text-green-600" /> : <Pause className="size-3.5 text-orange-600" />}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {showAddKey === u.id && (
+                    <div className="mb-2 p-2 rounded-lg bg-background/80 space-y-2">
+                      <select
+                        className="w-full h-7 text-xs rounded border bg-background px-2"
+                        value={newKeyForm.platform}
+                        onChange={e => setNewKeyForm(v => ({ ...v, platform: e.target.value }))}
+                      >
+                        <option value="">Select platform...</option>
+                        <option value="google">Google</option>
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="github">GitHub</option>
+                        <option value="groq">Groq</option>
+                        <option value="cerebras">Cerebras</option>
+                        <option value="sambanova">SambaNova</option>
+                        <option value="nvidia">NVIDIA</option>
+                        <option value="mistral">Mistral</option>
+                        <option value="cohere">Cohere</option>
+                        <option value="cloudflare">Cloudflare</option>
+                        <option value="ollama">Ollama</option>
+                        <option value="huggingface">HuggingFace</option>
+                        <option value="custom">Custom</option>
+                      </select>
+                      <Input
+                        className="h-7 text-xs"
+                        placeholder="Label (optional)"
+                        value={newKeyForm.label}
+                        onChange={e => setNewKeyForm(v => ({ ...v, label: e.target.value }))}
+                      />
+                      <Input
+                        className="h-7 text-xs font-mono"
+                        type="password"
+                        placeholder="Paste API key here..."
+                        value={newKeyForm.key}
+                        onChange={e => setNewKeyForm(v => ({ ...v, key: e.target.value }))}
+                      />
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="ghost" onClick={() => setShowAddKey(null)} className="h-6 text-xs">Cancel</Button>
+                        <Button size="sm" onClick={() => addKey(u.id)} disabled={!newKeyForm.platform || !newKeyForm.key} className="h-6 text-xs">
+                          Add Key
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    {keysData?.filter((k: any) => k.userId === u.id).map((k: any) => (
+                      <div key={k.id} className={`flex items-center justify-between text-xs p-1.5 rounded bg-background/50 ${k.paused ? 'opacity-40' : ''}`}>
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <span className="font-medium shrink-0">{k.platform}</span>
+                          <span className="text-muted-foreground truncate font-mono text-[10px]">{k.maskedKey}</span>
+                        </div>
+                        <div className="flex gap-0.5 shrink-0">
+                          <Button 
+                            size="sm" 
+                            variant="ghost" 
+                            onClick={() => toggleKeyPaused(k.id, k.paused)}
+                            className="h-6 w-6 p-0"
+                            title={k.paused ? 'Resume' : 'Pause'}
+                          >
+                            {k.paused ? <Play className="size-3 text-green-600" /> : <Pause className="size-3" />}
+                          </Button>
+                          <Button 
+                            size="sm" 
+                            variant="ghost" 
+                            onClick={() => deleteKey(k.id)}
+                            className="h-6 w-6 p-0 text-destructive"
+                            title="Delete"
+                          >
+                            <Trash2 className="size-3" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                    {keysData?.filter((k: any) => k.userId === u.id).length === 0 && (
+                      <p className="text-[10px] text-muted-foreground italic py-1">No API keys configured</p>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
-            <Button size="sm" variant="outline" className="w-full" onClick={() => navigate('/users')}>
-              Manage users
-            </Button>
           </div>
         )}
 

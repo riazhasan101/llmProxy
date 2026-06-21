@@ -32,7 +32,7 @@ export default function UsersPage() {
 
   const { data: usersData, refetch: refetchUsers } = useQuery<{ users: UserData[] }>({
     queryKey: ['admin/users'],
-    queryFn: () => apiFetch('/api/admin/users'),
+    queryFn: () => apiFetch('/api/user-keys/users'),
     enabled: isAdmin,
   })
 
@@ -43,7 +43,7 @@ export default function UsersPage() {
   }, [userInfo])
 
   async function toggleUserDisabled(userId: number, current: number) {
-    await apiFetch(`/api/admin/users/${userId}`, {
+    await apiFetch(`/api/user-keys/users/${userId}`, {
       method: 'PATCH',
       body: JSON.stringify({ disabled: current ? 0 : 1 }),
     })
@@ -51,7 +51,7 @@ export default function UsersPage() {
   }
 
   async function updateUserLimits(userId: number) {
-    await apiFetch(`/api/admin/users/${userId}`, {
+    await apiFetch(`/api/user-keys/users/${userId}`, {
       method: 'PATCH',
       body: JSON.stringify(editValues),
     })

@@ -78,6 +78,21 @@ authRouter.post('/setup', (req: Request, res: Response) => {
   res.status(201).json({ token, email: user.email });
 });
 
+authRouter.post('/signup', (req: Request, res: Response) => {
+  if (userCount() > 0) {
+    res.status(409).json({ error: { message: 'Signup is closed. An account already exists.', type: 'setup_complete' } });
+    return;
+  }
+  const parsed = credentialsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: parsed.error.errors.map((e: any) => e.message).join(', ') } });
+    return;
+  }
+  const user = createUser(parsed.data.email, parsed.data.password);
+  const token = createSession(user.userId);
+  res.status(201).json({ token, email: user.email });
+});
+
 authRouter.post('/login', (req: Request, res: Response) => {
   const parsed = credentialsSchema.safeParse(req.body);
   if (!parsed.success) {

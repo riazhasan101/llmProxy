@@ -36,9 +36,25 @@ export function createUser(email: string, password: string): SessionUser {
     err.code = 'email_taken';
     throw err;
   }
-  const result = db.prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)')
-    .run(normalized, hashPassword(password));
+  const personalToken = `llmproxy-${crypto.randomBytes(24).toString('hex')}`;
+  const result = db.prepare('INSERT INTO users (email, password_hash, personal_token) VALUES (?, ?, ?)')
+    .run(normalized, hashPassword(password), personalToken);
   return { userId: Number(result.lastInsertRowid), email: normalized };
+}
+
+/** Resolve a personal API token to the owning user, or null. */
+export function resolvePersonalToken(token: string): SessionUser | null {
+  const db = getDb();
+  const row = db.prepare('SELECT id, email FROM users WHERE personal_token = ?').get(token) as { id: number; email: string } | undefined;
+  if (!row) return null;
+  return { userId: row.id, email: row.email };
+}
+
+export function generatePersonalToken(userId: number): string {
+  const db = getDb();
+  const token = `llmproxy-${crypto.randomBytes(24).toString('hex')}`;
+  db.prepare('UPDATE users SET personal_token = ? WHERE id = ?').run(token, userId);
+  return token;
 }
 
 /** Verify credentials. Returns the user on success, null on failure. */

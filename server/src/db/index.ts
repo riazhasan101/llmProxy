@@ -6,6 +6,8 @@ import { fileURLToPath } from 'url';
 import { initEncryptionKey } from '../lib/crypto.js';
 import { applyModelPricing } from './model-pricing.js';
 import { ensureUserRoles } from './migrations/ensure-user-roles.js';
+import { migrateUserApiKeys } from './migrations/migrate-user-api-keys.js';
+import { migrateUserPersonalToken } from './migrations/migrate-user-personal-token.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.resolve(__dirname, '../../data/freeapi.db');
@@ -63,6 +65,8 @@ export function initDb(dbPath?: string): Database.Database {
   // (drives the realistic "Est. savings" analytics stat).
   applyModelPricing(db);
   ensureUserRoles(db);
+  migrateUserApiKeys(db);
+  migrateUserPersonalToken(db);
   migrateEmbeddingsV1(db);
   ensureUnifiedKey(db);
 
@@ -175,8 +179,10 @@ function createTables(db: Database.Database) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
+      personal_token TEXT UNIQUE,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE INDEX IF NOT EXISTS idx_users_personal_token ON users(personal_token);
 
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,

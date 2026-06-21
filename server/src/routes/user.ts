@@ -28,15 +28,15 @@ userRouter.get('/me', (req: Request, res: Response) => {
   const todayUsage = db.prepare(`
     SELECT COUNT(*) as requests, COALESCE(SUM(input_tokens + output_tokens), 0) as tokens
     FROM requests
-    WHERE user_id = (SELECT id FROM users WHERE id = ?)
-    AND date(created_at) = date('now')
+    WHERE key_id IN (SELECT id FROM api_keys WHERE user_id = ?)
+      AND date(created_at) = date('now')
   `).get(user.userId) as { requests: number; tokens: number };
 
   const monthUsage = db.prepare(`
     SELECT COALESCE(SUM(input_tokens + output_tokens), 0) as tokens
     FROM requests
-    WHERE user_id = (SELECT id FROM users WHERE id = ?)
-    AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')
+    WHERE key_id IN (SELECT id FROM api_keys WHERE user_id = ?)
+      AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')
   `).get(user.userId) as { tokens: number };
 
   res.json({
