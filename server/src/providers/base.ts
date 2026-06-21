@@ -5,7 +5,7 @@ import type {
   ChatToolDefinition,
   ChatToolChoice,
   Platform,
-} from '@LLMProxy/shared/types.js';
+} from '@llmproxy/shared/types.js';
 
 export interface CompletionOptions {
   model?: string;

@@ -1,10 +1,9 @@
 import React, { useState, useRef, useEffect, useCallback, type FC, type CSSProperties } from 'react'
-import { Menu, Plus, MessageSquare, Trash2, Settings, ChevronLeft } from 'lucide-react'
+import { Menu, Plus, MessageSquare, Trash2, Settings, ChevronLeft, LogOut, User, Users } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Markdown } from '@/components/markdown'
 import { useNavigate } from 'react-router-dom'
 
@@ -72,6 +71,11 @@ const ChatPage: FC = () => {
   const { data: keyData } = useQuery<{ apiKey: string }>({
     queryKey: ['unified-key'],
     queryFn: () => apiFetch('/api/settings/api-key'),
+  })
+
+  const { data: userInfo } = useQuery<{ user: { email: string; role: string } }>({
+    queryKey: ['user/me'],
+    queryFn: () => apiFetch('/api/user/me'),
   })
 
   const { data: fallbackEntries = [] } = useQuery<FallbackEntry[]>({
@@ -233,7 +237,7 @@ const ChatPage: FC = () => {
   const textareaStyle: CSSProperties = { height: 'auto', overflow: 'hidden' }
 
   return (
-    <div className="flex h-[calc(100vh-1rem)]">
+    <div className="flex min-h-[calc(100vh-1rem)]">
       <div className={`flex flex-col border-r bg-background transition-all duration-200 ${sidebarOpen ? 'w-[260px]' : 'w-0'} overflow-hidden`}>
         {sidebarOpen && (
           <>
@@ -271,20 +275,25 @@ const ChatPage: FC = () => {
               )}
             </div>
 
-            <div className="border-t p-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger>
-                  <Button variant="ghost" className="w-full justify-start gap-2 text-sm">
-                    <Settings className="size-4" />
-                    Settings
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-52">
-                  <DropdownMenuItem onClick={() => navigate('/keys')}>API Keys</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => navigate('/models/chat')}>Model Page</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => navigate('/analytics')}>Analytics</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+            <div className="border-t p-2 space-y-1">
+              <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground truncate">
+                <User className="size-3.5 flex-shrink-0" />
+                <span className="truncate">{userInfo?.user?.email ?? 'Loading...'}</span>
+              </div>
+              <Button variant="ghost" className="w-full justify-start gap-2 text-sm" onClick={() => navigate('/settings')}>
+                <Settings className="size-4" />
+                Settings
+              </Button>
+              {userInfo?.user?.role === 'admin' && (
+                <Button variant="ghost" className="w-full justify-start gap-2 text-sm" onClick={() => navigate('/users')}>
+                  <Users className="size-4" />
+                  Users Panel
+                </Button>
+              )}
+              <Button variant="ghost" className="w-full justify-start gap-2 text-sm text-destructive hover:text-destructive" onClick={() => { apiFetch('/api/auth/logout', { method: 'POST' }).then(() => window.location.reload()) }}>
+                <LogOut className="size-4" />
+                Sign out
+              </Button>
             </div>
           </>
         )}

@@ -3,7 +3,7 @@ import type {
   ChatCompletionResponse,
   ChatCompletionChunk,
   Platform,
-} from '@LLMProxy/shared/types.js';
+} from '@llmproxy/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
 
 /**
