@@ -1,4 +1,4 @@
-// Schema-aware repair of double-encoded tool-call arguments.
+﻿// Schema-aware repair of double-encoded tool-call arguments.
 //
 // Several free-tier models (GLM family prominently) emit NESTED JSON inside
 // tool arguments as a string: `{"plan": "[{\"step\":...}]"}` instead of
@@ -97,3 +97,4 @@ export function toolSchemaMap(
   }
   return map;
 }
+

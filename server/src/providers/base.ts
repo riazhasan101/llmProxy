@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
@@ -130,3 +130,4 @@ export abstract class BaseProvider {
     }
   }
 }
+

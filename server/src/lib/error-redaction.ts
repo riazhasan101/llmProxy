@@ -1,4 +1,4 @@
-const MAX_PROVIDER_ERROR_LENGTH = 240;
+﻿const MAX_PROVIDER_ERROR_LENGTH = 240;
 
 const REDACTIONS: Array<[RegExp, string]> = [
   [/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
@@ -28,3 +28,4 @@ export function sanitizeProviderErrorMessage(message: unknown): string {
 
   return sanitized;
 }
+

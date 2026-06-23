@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
@@ -117,3 +117,4 @@ export class CloudflareProvider extends BaseProvider {
     return data.success === true && data.result?.status === 'active';
   }
 }
+

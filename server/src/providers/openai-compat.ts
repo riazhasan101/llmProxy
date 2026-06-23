@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
@@ -186,3 +186,4 @@ function normalizeChoices(data: ChatCompletionResponse): void {
     }
   }
 }
+

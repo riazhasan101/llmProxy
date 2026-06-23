@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
@@ -539,3 +539,4 @@ export class GoogleProvider extends BaseProvider {
     return res.status !== 401 && res.status !== 403;
   }
 }
+

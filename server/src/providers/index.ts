@@ -210,3 +210,4 @@ export function getAllProviders(): BaseProvider[] {
 export function hasProvider(platform: Platform): boolean {
   return providers.has(platform);
 }
+

@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+﻿import crypto from 'crypto';
 
 // Password hashing with Node's built-in scrypt (no external dependency).
 // Stored format: `scrypt$<saltHex>$<hashHex>`.
@@ -25,3 +25,4 @@ export function verifyPassword(password: string, stored: string): boolean {
   // Constant-time compare; lengths match by construction (both KEYLEN).
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
+

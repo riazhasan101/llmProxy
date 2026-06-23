@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Inline tool-call dialect rescue (#231 audit).
  *
  * When a conversation switches models mid-task (failover, sticky miss), the
@@ -241,3 +241,4 @@ export function rescueInlineToolCalls(text: string, toolNames: Set<string>): Res
 
   return { detected: false, calls: null, cleanText: text };
 }
+

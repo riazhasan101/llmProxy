@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3';
+﻿import type Database from 'better-sqlite3';
 
 /**
  * Paid-equivalent pricing per model: what the SAME model (or its nearest
@@ -206,3 +206,4 @@ export function applyModelPricing(db: Database.Database): void {
   });
   applyAll();
 }
+

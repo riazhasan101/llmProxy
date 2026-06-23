@@ -1,4 +1,4 @@
-import type { Request, Response, NextFunction } from 'express';
+﻿import type { Request, Response, NextFunction } from 'express';
 import { validateSession } from '../services/auth.js';
 
 // Gate the /api/* admin surface behind a dashboard session (#35, item #2).
@@ -16,3 +16,4 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   (req as Request & { user?: typeof session }).user = session;
   next();
 }
+
