@@ -5,8 +5,8 @@
 // which avoids templating strings into executeJavaScript.
 import { contextBridge, ipcRenderer } from 'electron';
 
-const TOKEN_KEY = 'llmproxy_dashboard_token';
-const arg = process.argv.find((a) => a.startsWith('--llmproxy-token='));
+const TOKEN_KEY = 'rizoticllm_dashboard_token';
+const arg = process.argv.find((a) => a.startsWith('--rizoticllm-token='));
 if (arg) {
   try {
     window.localStorage.setItem(TOKEN_KEY, arg.slice('--freeapi-token='.length));

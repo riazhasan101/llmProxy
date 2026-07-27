@@ -1,9 +1,9 @@
-﻿import type {
+import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
   Platform,
-} from '@llmproxy/shared/types.js';
+} from '@rizoticllm/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
 
 /**

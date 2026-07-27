@@ -1,4 +1,4 @@
-﻿import type { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 
 // Per-IP fixed-window rate limiter for the public /v1 proxy (#35, item #6).
 //
@@ -8,7 +8,7 @@
 // many requests a single client IP can make per minute and returns a standard
 // OpenAI-shaped 429 once the cap is exceeded.
 //
-// LLMProxy is a single-user tool, so the default ceiling is generous. Tune it
+// RizoticLLM is a single-user tool, so the default ceiling is generous. Tune it
 // with PROXY_RATE_LIMIT_RPM (requests per minute per IP); set it to 0 to turn
 // rate limiting off entirely.
 

@@ -1,22 +1,23 @@
-﻿import crypto from 'crypto';
+import crypto from 'crypto';
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import type { ChatMessage, ModelListRow } from '@llmproxy/shared/types.js';
+import type { ChatMessage, ModelListRow } from '@rizoticllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, hasEnabledVisionModel, hasEnabledToolsModel, type RouteResult } from '../services/router.js';
 import { recordRequest, recordTokens, setCooldown, getCooldownDurationForLimit, PAYMENT_REQUIRED_COOLDOWN_MS } from '../services/ratelimit.js';
 import { pruneRequestAnalytics } from '../services/request-retention.js';
 import { runEmbeddings, EmbeddingsError } from '../services/embeddings.js';
-import { getDb, getUnifiedApiKey } from '../db/index.js';
+import { getDb } from '../db/index.js';
 import { contentToString, messageHasImage, normalizeOutboundContent } from '../lib/content.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
+import { authenticateProxyRequest, checkUserBudget, incrementUserTokenUsage } from '../lib/proxy-auth.js';
 
 export const proxyRouter = Router();
 
 // Virtual "auto" model. Clients like Hermes require a non-empty `model` field
-// on every request, but LLMProxy's whole point is to pick the model itself.
+// on every request, but RizoticLLM's whole point is to pick the model itself.
 // Requesting this id means "let the router decide" — identical to omitting
 // `model` entirely.
 const AUTO_MODEL_ID = 'auto';
@@ -116,28 +117,58 @@ export function setStickyModel(messages: ChatMessage[], modelDbId: number, sessi
 
 // OpenAI-compatible /models endpoint (used by Hermes for metadata)
 proxyRouter.get('/models', (req: Request, res: Response) => {
-  const token = extractApiToken(req);
-  const unifiedKey = getUnifiedApiKey();
-  if (!token || !timingSafeStringEqual(token, unifiedKey)) {
+  let auth;
+  try {
+    auth = authenticateProxyRequest(req);
+  } catch (err: any) {
+    res.status(err.status ?? 403).json({ error: { message: err.message, type: err.type ?? 'permission_error' } });
+    return;
+  }
+  if (!auth) {
     res.status(401).json({ error: { message: 'Invalid API key', type: 'authentication_error' } });
     return;
   }
 
   const db = getDb();
-  const models = db.prepare(`
-    SELECT platform, model_id, display_name, context_window
-    FROM (
-      SELECT platform, model_id, display_name, context_window, intelligence_rank, id,
-             ROW_NUMBER() OVER (
-               PARTITION BY model_id
-               ORDER BY intelligence_rank ASC, id ASC
-             ) AS rn
-      FROM models
-      WHERE enabled = 1
-    )
-    WHERE rn = 1
-    ORDER BY intelligence_rank ASC, id ASC
-  `).all() as ModelListRow[];
+  const models = auth.scopeUserId != null
+    ? db.prepare(`
+        SELECT platform, model_id, display_name, context_window
+        FROM (
+          SELECT m.platform, m.model_id, m.display_name, m.context_window, m.intelligence_rank, m.id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY m.model_id
+                   ORDER BY m.intelligence_rank ASC, m.id ASC
+                 ) AS rn
+          FROM models m
+          WHERE m.enabled = 1
+            AND (
+              m.platform IN (
+                SELECT DISTINCT platform FROM api_keys
+                WHERE (user_id = ? OR is_pool = 1) AND enabled = 1 AND paused = 0
+              )
+              OR m.key_id IN (
+                SELECT id FROM api_keys
+                WHERE (user_id = ? OR is_pool = 1) AND enabled = 1 AND paused = 0
+              )
+            )
+        )
+        WHERE rn = 1
+        ORDER BY intelligence_rank ASC, id ASC
+      `).all(auth.scopeUserId, auth.scopeUserId) as ModelListRow[]
+    : db.prepare(`
+        SELECT platform, model_id, display_name, context_window
+        FROM (
+          SELECT platform, model_id, display_name, context_window, intelligence_rank, id,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY model_id
+                   ORDER BY intelligence_rank ASC, id ASC
+                 ) AS rn
+          FROM models
+          WHERE enabled = 1
+        )
+        WHERE rn = 1
+        ORDER BY intelligence_rank ASC, id ASC
+      `).all() as ModelListRow[];
 
   res.json({
     object: 'list',
@@ -146,7 +177,7 @@ proxyRouter.get('/models', (req: Request, res: Response) => {
         id: AUTO_MODEL_ID,
         object: 'model',
         created: 0,
-        owned_by: 'LLMProxy',
+        owned_by: 'RizoticLLM',
         name: 'Auto (router picks the best available model)',
         context_window: null,
       },
@@ -365,9 +396,14 @@ const EmbeddingsBody = z.object({
 });
 
 proxyRouter.post('/embeddings', async (req: Request, res: Response) => {
-  const token = extractApiToken(req);
-  const unifiedKey = getUnifiedApiKey();
-  if (!token || !timingSafeStringEqual(token, unifiedKey)) {
+  let auth;
+  try {
+    auth = authenticateProxyRequest(req);
+  } catch (err: any) {
+    res.status(err.status ?? 403).json({ error: { message: err.message, type: err.type ?? 'permission_error' } });
+    return;
+  }
+  if (!auth) {
     res.status(401).json({ error: { message: 'Invalid API key', type: 'authentication_error' } });
     return;
   }
@@ -396,17 +432,28 @@ proxyRouter.post('/embeddings', async (req: Request, res: Response) => {
 proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   const start = Date.now();
 
-  // Authenticate with the unified API key for every proxy request, including
-  // loopback callers. Browser pages can reach localhost, so socket locality is
-  // not a reliable authorization boundary.
-  const token = extractApiToken(req);
-  const unifiedKey = getUnifiedApiKey();
-  if (!token || !timingSafeStringEqual(token, unifiedKey)) {
+  let auth;
+  try {
+    auth = authenticateProxyRequest(req);
+  } catch (err: any) {
+    res.status(err.status ?? 403).json({ error: { message: err.message, type: err.type ?? 'permission_error' } });
+    return;
+  }
+  if (!auth) {
     res.status(401).json({
       error: { message: 'Invalid API key', type: 'authentication_error' },
     });
     return;
   }
+
+  const budgetErr = checkUserBudget(auth.user);
+  if (budgetErr) {
+    res.status(429).json({ error: { message: budgetErr, type: 'rate_limit_error' } });
+    return;
+  }
+
+  const scopeUserId = auth.scopeUserId;
+  const billingUserId = auth.user?.userId ?? null;
 
   // Validate request
   const parsed = chatCompletionSchema.safeParse(req.body);
@@ -614,7 +661,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     let route: RouteResult;
     try {
-      route = routeRequest(estimatedTotal, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, hasImage, wantsTools);
+      route = routeRequest(estimatedTotal, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, hasImage, wantsTools, scopeUserId);
     } catch (err: any) {
       // No more models available
       if (lastError) {
@@ -837,7 +884,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           recordTokens(route.platform, route.modelId, route.keyId, estimatedInputTokens + totalOutputTokens);
           recordSuccess(route.modelDbId);
           setStickyModel(messages, route.modelDbId, sessionIdHeader);
-          logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedInputTokens, totalOutputTokens, Date.now() - start, null, ttfbMs, pinnedModelId);
+          logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedInputTokens, totalOutputTokens, Date.now() - start, null, ttfbMs, pinnedModelId, billingUserId);
           return;
         } catch (streamErr: any) {
           if (headerSent) {
@@ -926,7 +973,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           route.platform, route.modelId, route.keyId, 'success',
           result.usage?.prompt_tokens ?? 0,
           result.usage?.completion_tokens ?? 0,
-          Date.now() - start, null, null, pinnedModelId,
+          Date.now() - start, null, null, pinnedModelId, billingUserId,
         );
         return;
       }
@@ -990,14 +1037,18 @@ export function logRequest(
   // analytics split pinned vs auto traffic and detect failover overrides
   // (requested_model set but != model_id).
   requestedModel: string | null = null,
+  billingUserId: number | null = null,
 ) {
   try {
     const db = getDb();
     db.prepare(`
-      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, ttfb_ms, requested_model)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(platform, modelId, keyId, status, inputTokens, outputTokens, latencyMs, error, ttfbMs, requestedModel);
+      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, ttfb_ms, requested_model, user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(platform, modelId, keyId, status, inputTokens, outputTokens, latencyMs, error, ttfbMs, requestedModel, billingUserId);
     pruneRequestAnalytics({ db });
+    if (status === 'success' && billingUserId != null) {
+      incrementUserTokenUsage(billingUserId, (inputTokens || 0) + (outputTokens || 0));
+    }
   } catch (e) {
     console.error('Failed to log request:', e);
   }

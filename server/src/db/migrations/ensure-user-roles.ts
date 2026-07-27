@@ -25,4 +25,14 @@ export function ensureUserRoles(db: ReturnType<typeof getDb>): void {
   }
 
   db.exec(`UPDATE users SET role = 'admin' WHERE id = 1;`)
+  // Admin: unlimited quotas (-1 = no cap)
+  db.exec(`
+    UPDATE users SET
+      rpm_limit = -1,
+      rpd_limit = -1,
+      monthly_token_budget = -1,
+      status = 'approved',
+      disabled = 0
+    WHERE role = 'admin'
+  `)
 }

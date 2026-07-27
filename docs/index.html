@@ -3,27 +3,27 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>LLMProxy — One key. 1.7 billion free LLM tokens. Every month.</title>
+<title>RizoticLLM — One key. 1.7 billion free LLM tokens. Every month.</title>
 <meta name="description" content="A self-hosted, OpenAI-compatible proxy that routes across 16 free-tier LLM providers — Gemini, OpenRouter, Cerebras, Groq, Mistral, GitHub Models, SambaNova, Cohere, Cloudflare, Z.ai, NVIDIA, HuggingFace, Ollama, Kilo, Pollinations, LLM7 — plus any custom OpenAI-compatible endpoint. ~1.7B free tokens / month, 100+ models." />
 <meta name="theme-color" content="#0a0a0a" />
-<link rel="canonical" href="https://riazhasan101.github.io/LLMProxy/" />
+<link rel="canonical" href="https://riazhasan101.github.io/RizoticLLM/" />
 
 <!-- Open Graph -->
 <meta property="og:type" content="website" />
-<meta property="og:site_name" content="LLMProxy" />
-<meta property="og:title" content="LLMProxy — 1.7B free LLM tokens / month" />
+<meta property="og:site_name" content="RizoticLLM" />
+<meta property="og:title" content="RizoticLLM — 1.7B free LLM tokens / month" />
 <meta property="og:description" content="One self-hosted, OpenAI-compatible proxy across 16 free-tier LLM providers. 100+ models. ~1.7B free tokens per month." />
-<meta property="og:url" content="https://riazhasan101.github.io/LLMProxy/" />
-<meta property="og:image" content="https://riazhasan101.github.io/LLMProxy/og.png" />
+<meta property="og:url" content="https://riazhasan101.github.io/RizoticLLM/" />
+<meta property="og:image" content="https://riazhasan101.github.io/RizoticLLM/og.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="LLMProxy — 1.7B free tokens / month, across 16 providers and 100+ models." />
+<meta property="og:image:alt" content="RizoticLLM — 1.7B free tokens / month, across 16 providers and 100+ models." />
 
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="LLMProxy — 1.7B free LLM tokens / month" />
+<meta name="twitter:title" content="RizoticLLM — 1.7B free LLM tokens / month" />
 <meta name="twitter:description" content="One self-hosted, OpenAI-compatible proxy across 16 free-tier LLM providers. 100+ models. ~1.7B free tokens per month." />
-<meta name="twitter:image" content="https://riazhasan101.github.io/LLMProxy/og.png" />
+<meta name="twitter:image" content="https://riazhasan101.github.io/RizoticLLM/og.png" />
 <link rel="icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230a0a0a'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23ffffff'/%3E%3Ccircle cx='16' cy='16' r='3.2' fill='%230a0a0a'/%3E%3C/svg%3E" />
 <style>
   :root {
@@ -282,12 +282,12 @@
             <circle cx="16" cy="16" r="4" fill="#0a0a0a"/>
           </svg>
         </span>
-        <span>LLMProxy</span>
+        <span>RizoticLLM</span>
       </a>
       <div class="nav-links">
         <a href="#providers">Providers</a>
         <a href="#start">Quick start</a>
-        <a href="https://github.com/riazhasan101/LLMProxy" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/riazhasan101/RizoticLLM" target="_blank" rel="noopener">GitHub</a>
       </div>
     </nav>
 
@@ -296,7 +296,7 @@
       <h1>One key.<br><span class="gradient">1.7 billion</span> free tokens.<br>Every month.</h1>
       <p class="subtitle">A self-hosted, OpenAI-compatible proxy that routes across every credible free-tier LLM provider. Bring your own keys; we just point requests at whichever provider still has budget left.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/riazhasan101/LLMProxy" target="_blank" rel="noopener">View on GitHub →</a>
+        <a class="btn btn-primary" href="https://github.com/riazhasan101/RizoticLLM" target="_blank" rel="noopener">View on GitHub →</a>
         <a class="btn btn-secondary" href="#start">Quick start</a>
       </div>
     </header>
@@ -430,24 +430,24 @@
       <div class="terminal">
         <div class="terminal-chrome">
           <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-          <span class="filename">~/LLMProxy · zsh</span>
+          <span class="filename">~/RizoticLLM · zsh</span>
         </div>
         <pre class="terminal-body"><span class="c"># 1. clone, install, run</span>
-<span class="prompt">$</span><span class="k">git</span> clone https://github.com/riazhasan101/LLMProxy.git
-<span class="prompt">$</span><span class="k">cd</span> LLMProxy
+<span class="prompt">$</span><span class="k">git</span> clone https://github.com/riazhasan101/RizoticLLM.git
+<span class="prompt">$</span><span class="k">cd</span> RizoticLLM
 <span class="prompt">$</span>npm install <span class="k">&amp;&amp;</span> npm run dev
 <span class="blank"></span>
-<span class="c"># 2. open http://localhost:3001 — paste keys in the UI</span>
+<span class="c"># 2. open http://localhost:3005 — paste keys in the UI</span>
 <span class="blank"></span>
 <span class="c"># 3. call it like OpenAI</span>
-<span class="prompt">$</span><span class="k">curl</span> http://localhost:3001/v1/chat/completions \
+<span class="prompt">$</span><span class="k">curl</span> http://localhost:3005/v1/chat/completions \
     -H <span class="s">"Content-Type: application/json"</span> \
     -d <span class="s">'{"messages":[{"role":"user","content":"hi"}]}'</span></pre>
       </div>
     </section>
 
     <footer>
-      <p>LLMProxy — open source, self-hosted, single-user. <a href="https://github.com/riazhasan101/LLMProxy" target="_blank" rel="noopener">github.com/riazhasan101/LLMProxy</a></p>
+      <p>RizoticLLM — open source, self-hosted, single-user. <a href="https://github.com/riazhasan101/RizoticLLM" target="_blank" rel="noopener">github.com/riazhasan101/RizoticLLM</a></p>
       <p style="margin-top: 6px; opacity: 0.7;">Built for personal use only. Each provider's ToS applies — don't expose this proxy publicly.</p>
     </footer>
   </div>

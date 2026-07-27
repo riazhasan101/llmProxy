@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
@@ -8,22 +8,22 @@ import {
   createSession,
   validateSession,
   deleteSession,
+  resetPassword,
+  getUserStatus,
 } from '../services/auth.js';
 
 export const authRouter = Router();
-
-// Dashboard auth (#35). These routes are mounted BEFORE requireAuth, so
-// /status, /setup and /login are reachable without a session (bootstrap);
-// /logout and /me validate the token themselves.
 
 const credentialsSchema = z.object({
   email: z.string().email('A valid email is required'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
 });
 
-// ── Brute-force throttle ──────────────────────────────────────────────────
-// Simple in-memory per-email limiter. A local single-user tool doesn't need a
-// distributed store; this just blunts online password guessing.
+const signupSchema = credentialsSchema.extend({
+  name: z.string().min(1, 'Name is required').max(120),
+  mobile: z.string().min(6, 'Mobile number is required').max(30),
+});
+
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
 const attempts = new Map<string, { count: number; lockedUntil: number }>();
@@ -51,7 +51,6 @@ function bearer(req: Request): string | undefined {
     ?? (req.headers['x-dashboard-token'] as string | undefined);
 }
 
-// Has the dashboard been set up yet, and is this caller authenticated?
 authRouter.get('/status', (req: Request, res: Response) => {
   const session = validateSession(bearer(req));
   res.json({
@@ -61,8 +60,6 @@ authRouter.get('/status', (req: Request, res: Response) => {
   });
 });
 
-// First-run account creation. Only allowed while there are zero users, so it
-// can't be used to add accounts once the dashboard is claimed.
 authRouter.post('/setup', (req: Request, res: Response) => {
   if (userCount() > 0) {
     res.status(409).json({ error: { message: 'Setup already completed. Use login instead.', type: 'setup_complete' } });
@@ -73,24 +70,62 @@ authRouter.post('/setup', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
     return;
   }
-  const user = createUser(parsed.data.email, parsed.data.password);
+  const user = createUser(parsed.data.email, parsed.data.password, 'approved', {
+    name: 'Admin',
+  });
   const token = createSession(user.userId);
   res.status(201).json({ token, email: user.email });
 });
 
 authRouter.post('/signup', (req: Request, res: Response) => {
-  if (userCount() > 0) {
-    res.status(409).json({ error: { message: 'Signup is closed. An account already exists.', type: 'setup_complete' } });
-    return;
-  }
-  const parsed = credentialsSchema.safeParse(req.body);
+  const parsed = signupSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: { message: parsed.error.errors.map((e: any) => e.message).join(', ') } });
     return;
   }
-  const user = createUser(parsed.data.email, parsed.data.password);
-  const token = createSession(user.userId);
-  res.status(201).json({ token, email: user.email });
+  try {
+    const user = createUser(parsed.data.email, parsed.data.password, 'pending', {
+      name: parsed.data.name,
+      mobile: parsed.data.mobile,
+    });
+    res.status(201).json({
+      email: user.email,
+      pending: true,
+      message: 'Wait for Approval. Your account has been created and is pending administrator review. You will be able to sign in once approved.',
+    });
+  } catch (err: any) {
+    if (err.code === 'email_taken') {
+      res.status(409).json({ error: { message: 'An account with that email already exists', type: 'email_taken' } });
+    } else if (err.code === 'identity_blocked') {
+      res.status(403).json({
+        error: {
+          message: 'This email or mobile number is permanently blocked and cannot register.',
+          type: 'identity_blocked',
+        },
+      });
+    } else {
+      console.error('[auth] signup failed:', err);
+      res.status(500).json({ error: { message: 'Signup failed' } });
+    }
+  }
+});
+
+authRouter.post('/reset-password', (req: Request, res: Response) => {
+  const parsed = z.object({
+    email: z.string().email(),
+    newPassword: z.string().min(8),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
+    return;
+  }
+  try {
+    resetPassword(parsed.data.email, parsed.data.newPassword);
+    res.json({ success: true });
+  } catch (err: any) {
+    const status = err.code === 'user_not_found' ? 404 : 500;
+    res.status(status).json({ error: { message: err.message } });
+  }
 });
 
 authRouter.post('/login', (req: Request, res: Response) => {
@@ -109,8 +144,28 @@ authRouter.post('/login', (req: Request, res: Response) => {
   const user = verifyCredentials(email, password);
   if (!user) {
     recordFailure(email);
-    // Same message whether the email exists or not — don't leak which.
     res.status(401).json({ error: { message: 'Invalid email or password', type: 'authentication_error' } });
+    return;
+  }
+
+  const userStatus = getUserStatus(email);
+  if (userStatus && userStatus.status === 'pending') {
+    res.status(403).json({
+      error: {
+        message: 'Wait for Approval. Your account is pending administrator review.',
+        type: 'account_pending',
+      },
+    });
+    return;
+  }
+
+  if (userStatus && userStatus.status === 'declined') {
+    res.status(403).json({
+      error: {
+        message: 'Your account has been declined. Please contact the administrator.',
+        type: 'account_declined',
+      },
+    });
     return;
   }
 
@@ -132,4 +187,3 @@ authRouter.get('/me', (req: Request, res: Response) => {
   }
   res.json({ email: session.email });
 });
-

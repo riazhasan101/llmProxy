@@ -1,4 +1,4 @@
-﻿import crypto from 'crypto';
+import crypto from 'crypto';
 import { getDb } from '../db/index.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
 
@@ -13,6 +13,11 @@ export interface SessionUser {
   email: string;
 }
 
+export interface CreateUserProfile {
+  name?: string;
+  mobile?: string;
+}
+
 function sha256(s: string): string {
   return crypto.createHash('sha256').update(s).digest('hex');
 }
@@ -21,25 +26,155 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/** Digits-only mobile for blocklist matching (ignores spaces, dashes, +). */
+export function normalizeMobile(mobile: string | null | undefined): string | null {
+  if (!mobile) return null;
+  const digits = mobile.replace(/\D/g, '');
+  return digits.length >= 6 ? digits : null;
+}
+
 export function userCount(): number {
   const row = getDb().prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number };
   return row.c;
 }
 
-/** Create a user. Throws { code: 'email_taken' } if the email already exists. */
-export function createUser(email: string, password: string): SessionUser {
+export function getUserStatus(email: string): { status: string; email: string } | null {
+  const db = getDb();
+  const row = db.prepare('SELECT status, email FROM users WHERE email = ?').get(normalizeEmail(email)) as { status: string; email: string } | undefined;
+  return row ?? null;
+}
+
+export interface BlockMatch {
+  id: number;
+  email: string | null;
+  mobile: string | null;
+}
+
+/** True if this email or mobile is on the permanent blocklist. */
+export function findBlockedIdentity(email?: string | null, mobile?: string | null): BlockMatch | null {
+  const db = getDb();
+  const normalizedEmail = email ? normalizeEmail(email) : null;
+  const mobileNorm = normalizeMobile(mobile);
+
+  if (normalizedEmail) {
+    const byEmail = db.prepare(
+      'SELECT id, email, mobile FROM blocked_identities WHERE email = ? LIMIT 1',
+    ).get(normalizedEmail) as BlockMatch | undefined;
+    if (byEmail) return byEmail;
+  }
+  if (mobileNorm) {
+    const byMobile = db.prepare(
+      'SELECT id, email, mobile FROM blocked_identities WHERE mobile_normalized = ? LIMIT 1',
+    ).get(mobileNorm) as BlockMatch | undefined;
+    if (byMobile) return byMobile;
+  }
+  return null;
+}
+
+export function assertNotBlocked(email: string, mobile?: string | null): void {
+  if (findBlockedIdentity(email, mobile)) {
+    const err = new Error(
+      'This email or mobile number is permanently blocked and cannot register.',
+    ) as Error & { code: string };
+    err.code = 'identity_blocked';
+    throw err;
+  }
+}
+
+/**
+ * Permanently block an email and/or mobile so they cannot sign up again.
+ * At least one of email or mobile must be provided.
+ */
+export function blockIdentity(opts: {
+  email?: string | null;
+  mobile?: string | null;
+  reason?: string | null;
+  blockedBy?: number | null;
+}): number {
+  const email = opts.email ? normalizeEmail(opts.email) : null;
+  const mobileRaw = opts.mobile?.trim() || null;
+  const mobileNorm = normalizeMobile(mobileRaw);
+  if (!email && !mobileNorm) {
+    const err = new Error('email or mobile is required to block') as Error & { code: string };
+    err.code = 'invalid_block';
+    throw err;
+  }
+
+  // Avoid duplicate rows for the same email/mobile.
+  const existing = findBlockedIdentity(email, mobileRaw);
+  if (existing) return existing.id;
+
+  const result = getDb().prepare(`
+    INSERT INTO blocked_identities (email, mobile, mobile_normalized, reason, blocked_by)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(email, mobileRaw, mobileNorm, opts.reason ?? null, opts.blockedBy ?? null);
+
+  return Number(result.lastInsertRowid);
+}
+
+/** Create a user. Throws { code: 'email_taken' | 'identity_blocked' } on conflict. */
+export function createUser(
+  email: string,
+  password: string,
+  status: 'approved' | 'pending' = 'approved',
+  profile: CreateUserProfile = {},
+): SessionUser {
   const db = getDb();
   const normalized = normalizeEmail(email);
+  const mobile = profile.mobile?.trim() || null;
+
+  assertNotBlocked(normalized, mobile);
+
   const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalized);
   if (existing) {
     const err = new Error('An account with that email already exists') as any;
     err.code = 'email_taken';
     throw err;
   }
-  const personalToken = `llmproxy-${crypto.randomBytes(24).toString('hex')}`;
-  const result = db.prepare('INSERT INTO users (email, password_hash, personal_token) VALUES (?, ?, ?)')
-    .run(normalized, hashPassword(password), personalToken);
+
+  const isFirstUser = userCount() === 0;
+  const role = isFirstUser ? 'admin' : 'user';
+  const rpm = isFirstUser ? -1 : 60;
+  const rpd = isFirstUser ? -1 : 1000;
+  const budget = isFirstUser ? -1 : 1000000;
+  const finalStatus = isFirstUser ? 'approved' : status;
+
+  // Only mint a personal API token once the account is approved.
+  const personalToken = finalStatus === 'approved'
+    ? `rizoticllm-${crypto.randomBytes(24).toString('hex')}`
+    : null;
+
+  const result = db.prepare(`
+    INSERT INTO users (email, password_hash, personal_token, status, role, name, mobile, rpm_limit, rpd_limit, monthly_token_budget)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    normalized,
+    hashPassword(password),
+    personalToken,
+    finalStatus,
+    role,
+    profile.name?.trim() || null,
+    mobile,
+    rpm,
+    rpd,
+    budget,
+  );
+
   return { userId: Number(result.lastInsertRowid), email: normalized };
+}
+
+// Reset a user's password. Throws if user not found.
+export function resetPassword(email: string, newPassword: string): void {
+  const db = getDb();
+  const normalized = normalizeEmail(email);
+  const user = db.prepare('SELECT id FROM users WHERE email = ?').get(normalized);
+  if (!user) {
+    const err = new Error('User not found') as any;
+    err.code = 'user_not_found';
+    throw err;
+  }
+  db.prepare('UPDATE users SET password_hash = ? WHERE email = ?')
+    .run(hashPassword(newPassword), normalized);
 }
 
 /** Resolve a personal API token to the owning user, or null. */
@@ -52,7 +187,7 @@ export function resolvePersonalToken(token: string): SessionUser | null {
 
 export function generatePersonalToken(userId: number): string {
   const db = getDb();
-  const token = `llmproxy-${crypto.randomBytes(24).toString('hex')}`;
+  const token = `rizoticllm-${crypto.randomBytes(24).toString('hex')}`;
   db.prepare('UPDATE users SET personal_token = ? WHERE id = ?').run(token, userId);
   return token;
 }
@@ -96,4 +231,3 @@ export function deleteSession(token: string | undefined | null): void {
   if (!token) return;
   getDb().prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
 }
-

@@ -42,7 +42,7 @@ function formatTokens(n: number): string {
   return String(n)
 }
 
-export default function EmbeddingsPage() {
+export default function EmbeddingsPage({ embedded = false }: { embedded?: boolean }) {
   const queryClient = useQueryClient()
   // Local unsaved edits, same pattern as the chat fallback page.
   const [localFamilies, setLocalFamilies] = useState<Family[] | null>(null)
@@ -109,12 +109,20 @@ export default function EmbeddingsPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Models"
-        description="Embeddings fail over within a family only: the same model served by another provider. Vectors from different models are incompatible, so the router never swaps models on you."
-        divider={false}
-        actions={<ModelsTabs />}
-      />
+      {!embedded && (
+        <PageHeader
+          title="Models"
+          description="Embeddings fail over within a family only: the same model served by another provider. Vectors from different models are incompatible, so the router never swaps models on you."
+          divider={false}
+          actions={<ModelsTabs />}
+        />
+      )}
+      {embedded && (
+        <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
+          <p className="text-sm text-muted-foreground">Embeddings routing (admin only — stays inside Settings).</p>
+          <ModelsTabs />
+        </div>
+      )}
 
       <div className="space-y-6">
         <p className="text-xs text-muted-foreground">

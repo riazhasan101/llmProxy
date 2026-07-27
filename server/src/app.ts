@@ -1,4 +1,4 @@
-﻿import express from 'express';
+import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import path from 'path';
@@ -15,7 +15,9 @@ import { settingsRouter } from './routes/settings.js';
 import { authRouter } from './routes/auth.js';
 import { adminRouter } from './routes/admin.js';
 import { userRouter } from './routes/user.js';
+import { userKeysRouter } from './routes/user-keys.js';
 import { requireAuth } from './middleware/requireAuth.js';
+import { requireAdmin } from './middleware/requireAdmin.js';
 import { createProxyRateLimiter } from './middleware/rateLimit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
@@ -62,16 +64,17 @@ export function createApp() {
   // The /v1 proxy keeps its own unified-API-key auth and is NOT gated here.
   app.use('/api/auth', authRouter);
 
-  // API routes — all admin endpoints sit behind requireAuth.
-  app.use('/api/keys', requireAuth, keysRouter);
-  app.use('/api/models', requireAuth, modelsRouter);
-  app.use('/api/fallback', requireAuth, fallbackRouter);
-  app.use('/api/embeddings', requireAuth, embeddingsRouter);
+  // API routes — dashboard session required; platform admin surfaces are admin-only.
+  app.use('/api/keys', requireAuth, requireAdmin, keysRouter);
+  app.use('/api/models', requireAuth, requireAdmin, modelsRouter);
+  app.use('/api/fallback', requireAuth, requireAdmin, fallbackRouter);
+  app.use('/api/embeddings', requireAuth, requireAdmin, embeddingsRouter);
   app.use('/api/analytics', requireAuth, analyticsRouter);
-  app.use('/api/health', requireAuth, healthRouter);
-  app.use('/api/settings', requireAuth, settingsRouter);
+  app.use('/api/health', requireAuth, requireAdmin, healthRouter);
+  app.use('/api/settings', requireAuth, requireAdmin, settingsRouter);
   app.use('/api/admin', requireAuth, adminRouter);
   app.use('/api/user', requireAuth, userRouter);
+  app.use('/api/user-keys', requireAuth, userKeysRouter);
 
   // OpenAI-compatible proxy. Per-IP rate limiting (#35 item #6) runs first so
   // it throttles unauthenticated brute-force / flood attempts before any

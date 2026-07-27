@@ -47,49 +47,77 @@ const axisStyle = { fontSize: 11, fill: 'var(--muted-foreground)' } as const
 const gridStyle = 'var(--border)'
 const primaryFill = 'var(--foreground)'
 
-export default function AnalyticsPage() {
+export default function AnalyticsPage({
+  embedded = false,
+  userId,
+  label,
+}: {
+  embedded?: boolean
+  /** Filter to one user (admin viewing a user, or self). Omit for platform-wide (admin only). */
+  userId?: number | 'me'
+  label?: string
+}) {
   const [range, setRange] = useState<TimeRange>('7d')
 
+  const { data: me } = useQuery<{ user: { id: number; role: string } }>({
+    queryKey: ['user/me'],
+    queryFn: () => apiFetch('/api/user/me'),
+    enabled: userId === 'me',
+  })
+
+  const scopeId = userId === 'me' ? me?.user?.id : userId
+  const scopeReady = userId !== 'me' || scopeId != null
+  const qs = (path: string) => {
+    const p = new URLSearchParams()
+    p.set('range', range)
+    if (scopeId != null) p.set('userId', String(scopeId))
+    return `${path}?${p.toString()}`
+  }
+
   const { data: summary } = useQuery({
-    queryKey: ['analytics', 'summary', range],
-    queryFn: () => apiFetch<any>(`/api/analytics/summary?range=${range}`),
+    queryKey: ['analytics', 'summary', range, scopeId ?? 'all'],
+    queryFn: () => apiFetch<any>(qs('/api/analytics/summary')),
+    enabled: scopeReady,
   })
 
   const { data: byPlatform = [] } = useQuery({
-    queryKey: ['analytics', 'by-platform', range],
-    queryFn: () => apiFetch<any[]>(`/api/analytics/by-platform?range=${range}`),
+    queryKey: ['analytics', 'by-platform', range, scopeId ?? 'all'],
+    queryFn: () => apiFetch<any[]>(qs('/api/analytics/by-platform')),
+    enabled: scopeReady,
   })
 
   const { data: timeline = [] } = useQuery({
-    queryKey: ['analytics', 'timeline', range],
-    queryFn: () => apiFetch<any[]>(`/api/analytics/timeline?range=${range}`),
+    queryKey: ['analytics', 'timeline', range, scopeId ?? 'all'],
+    queryFn: () => apiFetch<any[]>(qs('/api/analytics/timeline')),
+    enabled: scopeReady,
   })
 
   const { data: byModel = [] } = useQuery({
-    queryKey: ['analytics', 'by-model', range],
-    queryFn: () => apiFetch<any[]>(`/api/analytics/by-model?range=${range}`),
+    queryKey: ['analytics', 'by-model', range, scopeId ?? 'all'],
+    queryFn: () => apiFetch<any[]>(qs('/api/analytics/by-model')),
+    enabled: scopeReady,
   })
 
   const { data: errors = [] } = useQuery({
-    queryKey: ['analytics', 'errors', range],
-    queryFn: () => apiFetch<any[]>(`/api/analytics/errors?range=${range}`),
+    queryKey: ['analytics', 'errors', range, scopeId ?? 'all'],
+    queryFn: () => apiFetch<any[]>(qs('/api/analytics/errors')),
+    enabled: scopeReady,
   })
 
   const { data: errorDist } = useQuery({
-    queryKey: ['analytics', 'error-distribution', range],
-    queryFn: () => apiFetch<{ byCategory: any[]; byPlatform: any[]; detailed: any[] }>(`/api/analytics/error-distribution?range=${range}`),
+    queryKey: ['analytics', 'error-distribution', range, scopeId ?? 'all'],
+    queryFn: () => apiFetch<{ byCategory: any[]; byPlatform: any[]; detailed: any[] }>(qs('/api/analytics/error-distribution')),
+    enabled: scopeReady,
   })
 
-  // Savings card shows ONE stable monthly figure regardless of the selected
-  // range: the last-30-days data projected to a full month from its actual
-  // span (a young install with 2 days of data shows 15x its 2-day total).
-  // Once 30 days of history exist the real total shows as-is. The hover
-  // hint carries the selected period's actual amount and the projection
-  // basis. Querying 30d separately is free: react-query shares the cache
-  // with the 30d tab.
   const { data: summary30 } = useQuery({
-    queryKey: ['analytics', 'summary', '30d'],
-    queryFn: () => apiFetch<any>(`/api/analytics/summary?range=30d`),
+    queryKey: ['analytics', 'summary', '30d', scopeId ?? 'all'],
+    queryFn: () => {
+      const p = new URLSearchParams({ range: '30d' })
+      if (scopeId != null) p.set('userId', String(scopeId))
+      return apiFetch<any>(`/api/analytics/summary?${p}`)
+    },
+    enabled: scopeReady,
   })
   const actualSavings = summary?.estimatedCostSavings ?? 0
   const baseSavings = summary30?.estimatedCostSavings ?? 0
@@ -121,10 +149,34 @@ export default function AnalyticsPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Analytics"
-        description="Request volume, latency, token usage, and failures."
-        actions={
+      {!embedded && (
+        <PageHeader
+          title="Analytics"
+          description="Request volume, latency, token usage, and failures."
+          actions={
+            <div className="flex gap-1 rounded-lg border p-0.5">
+              {(['24h', '7d', '30d'] as TimeRange[]).map(r => (
+                <Button
+                  key={r}
+                  variant={range === r ? 'secondary' : 'ghost'}
+                  size="xs"
+                  onClick={() => setRange(r)}
+                >
+                  {r}
+                </Button>
+              ))}
+            </div>
+          }
+        />
+      )}
+      {embedded && (
+        <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
+          <p className="text-sm text-muted-foreground">
+            {label
+              ?? (scopeId != null
+                ? 'Usage analytics for this account (same charts as platform analytics).'
+                : 'Platform-wide analytics.')}
+          </p>
           <div className="flex gap-1 rounded-lg border p-0.5">
             {(['24h', '7d', '30d'] as TimeRange[]).map(r => (
               <Button
@@ -137,8 +189,8 @@ export default function AnalyticsPage() {
               </Button>
             ))}
           </div>
-        }
-      />
+        </div>
+      )}
 
       <div className="space-y-6">
         {/* Summary stats */}

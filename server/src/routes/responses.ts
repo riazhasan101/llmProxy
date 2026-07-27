@@ -1,4 +1,4 @@
-﻿import crypto from 'crypto';
+import crypto from 'crypto';
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
@@ -7,18 +7,16 @@ import type {
   ChatToolCall,
   ChatToolDefinition,
   ChatToolChoice,
-} from '@llmproxy/shared/types.js';
+} from '@rizoticllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, hasEnabledToolsModel, type RouteResult } from '../services/router.js';
 import { recordRequest, recordTokens, setCooldown, getCooldownDurationForLimit, PAYMENT_REQUIRED_COOLDOWN_MS } from '../services/ratelimit.js';
-import { getUnifiedApiKey } from '../db/index.js';
 import { contentToString } from '../lib/content.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
+import { authenticateProxyRequest, checkUserBudget } from '../lib/proxy-auth.js';
 import {
   isRetryableError,
   isPaymentRequiredError,
-  timingSafeStringEqual,
-  extractApiToken,
   getStickyModel,
   setStickyModel,
   logRequest,
@@ -262,13 +260,26 @@ export function buildResponseObject(opts: {
 responsesRouter.post('/responses', async (req: Request, res: Response) => {
   const start = Date.now();
 
-  // Same unified-key auth as the proxy (accepts Bearer or x-api-key).
-  const token = extractApiToken(req);
-  const unifiedKey = getUnifiedApiKey();
-  if (!token || !timingSafeStringEqual(token, unifiedKey)) {
+  let auth;
+  try {
+    auth = authenticateProxyRequest(req);
+  } catch (err: any) {
+    res.status(err.status ?? 403).json({ error: { message: err.message, type: err.type ?? 'permission_error' } });
+    return;
+  }
+  if (!auth) {
     res.status(401).json({ error: { message: 'Invalid API key', type: 'authentication_error' } });
     return;
   }
+
+  const budgetErr = checkUserBudget(auth.user);
+  if (budgetErr) {
+    res.status(429).json({ error: { message: budgetErr, type: 'rate_limit_error' } });
+    return;
+  }
+
+  const scopeUserId = auth.scopeUserId;
+  const billingUserId = auth.user?.userId ?? null;
 
   const parsed = responsesRequestSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -353,7 +364,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     let route: RouteResult;
     try {
-      route = routeRequest(estimatedTotal, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, false, wantsTools);
+      route = routeRequest(estimatedTotal, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, false, wantsTools, scopeUserId);
     } catch (err: any) {
       const status = lastError ? 429 : (err.status ?? 503);
       const message = lastError
@@ -587,7 +598,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
         recordTokens(route.platform, route.modelId, route.keyId, estimatedInputTokens + totalOutputTokens);
         recordSuccess(route.modelDbId);
         setStickyModel(messages, route.modelDbId, sessionIdHeader);
-        logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedInputTokens, totalOutputTokens, Date.now() - start, null);
+          logRequest(route.platform, route.modelId, route.keyId, 'success', estimatedInputTokens, totalOutputTokens, Date.now() - start, null, null, null, billingUserId);
         return;
       } else {
         const result = await route.provider.chatCompletion(route.apiKey, messages, route.modelId, completionOpts);
@@ -640,7 +651,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
         }));
 
         logRequest(route.platform, route.modelId, route.keyId, 'success',
-          promptTokens, completionTokens, Date.now() - start, null);
+          promptTokens, completionTokens, Date.now() - start, null, null, null, billingUserId);
         return;
       }
     } catch (err: any) {

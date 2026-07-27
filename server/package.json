@@ -1,5 +1,5 @@
 {
-  "name": "@llmproxy/server",
+  "name": "@rizoticllm/server",
   "version": "0.2.1",
   "private": true,
   "type": "module",
@@ -11,17 +11,19 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@llmproxy/shared": "*",
+    "@rizoticllm/shared": "*",
     "better-sqlite3": "^12.10.0",
     "cors": "^2.8.5",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.44.2",
     "express": "^5.1.0",
     "helmet": "^8.1.0",
+    "nodemailer": "^6.9.0",
     "zod": "^3.24.4"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
+    "@types/nodemailer": "^6.4.0",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.2",
     "@types/node": "^22.15.3",

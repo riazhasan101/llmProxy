@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, type FC, type CSSProperties } from 'react'
-import { Menu, Plus, MessageSquare, Trash2, Settings, ChevronLeft, LogOut, User, Users } from 'lucide-react'
+import { Menu, Plus, MessageSquare, Trash2, Settings, ChevronLeft, LogOut, User } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -38,29 +38,51 @@ interface FallbackEntry {
   keyCount: number
 }
 
-const SESSION_STORAGE_KEY = 'chatgpt_sessions'
+const SESSION_STORAGE_PREFIX = 'rizoticllm_chat_sessions_u'
+const LEGACY_SESSION_STORAGE_PREFIXES = [
+  'reziticllm_chat_sessions_u',
+  'forgeroute_chat_sessions_u',
+  'llmproxy_chat_sessions_u',
+]
 
-function loadSessions(): ChatSession[] {
+function sessionStorageKey(userId: number | string | null | undefined): string {
+  return `${SESSION_STORAGE_PREFIX}${userId ?? 'anon'}`
+}
+
+function loadSessions(userId: number | string | null | undefined): ChatSession[] {
   try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY)
-    return raw ? (JSON.parse(raw) as ChatSession[]) : []
+    const key = sessionStorageKey(userId)
+    const raw = localStorage.getItem(key)
+    if (raw) return JSON.parse(raw) as ChatSession[]
+    const suffix = `${userId ?? 'anon'}`
+    for (const prefix of LEGACY_SESSION_STORAGE_PREFIXES) {
+      const legacyKey = `${prefix}${suffix}`
+      const legacy = localStorage.getItem(legacyKey)
+      if (legacy) {
+        localStorage.setItem(key, legacy)
+        for (const p of LEGACY_SESSION_STORAGE_PREFIXES) {
+          localStorage.removeItem(`${p}${suffix}`)
+        }
+        return JSON.parse(legacy) as ChatSession[]
+      }
+    }
+    return []
   } catch {
     return []
   }
 }
 
-function persistSessions(sessions: ChatSession[]) {
-  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessions))
+function persistSessions(userId: number | string | null | undefined, sessions: ChatSession[]) {
+  if (userId == null) return
+  localStorage.setItem(sessionStorageKey(userId), JSON.stringify(sessions))
 }
 
 const ChatPage: FC = () => {
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true)
-  const [sessions, setSessions] = useState<ChatSession[]>(loadSessions)
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
-    const s = loadSessions()
-    return s.length > 0 ? s[0].id : null
-  })
+  const [sessions, setSessions] = useState<ChatSession[]>([])
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const [sessionsReady, setSessionsReady] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState<string>('')
   const [loading, setLoading] = useState<boolean>(false)
@@ -68,26 +90,74 @@ const ChatPage: FC = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
-  const { data: keyData } = useQuery<{ apiKey: string }>({
-    queryKey: ['unified-key'],
-    queryFn: () => apiFetch('/api/settings/api-key'),
-  })
-
-  const { data: userInfo } = useQuery<{ user: { email: string; role: string } }>({
+  const { data: userInfo } = useQuery<{ user: { id: number; email: string; role: string } }>({
     queryKey: ['user/me'],
     queryFn: () => apiFetch('/api/user/me'),
   })
 
+  const userId = userInfo?.user?.id
+  const isAdmin = userInfo?.user?.role === 'admin'
+
+  const { data: keyData } = useQuery<{ apiKey: string; hasKey: boolean }>({
+    queryKey: ['user/api-key-chat'],
+    queryFn: () => apiFetch('/api/user/api-key?reveal=true'),
+    enabled: !!userId,
+  })
+
+  // Admin fallback: if personal token missing, use the unified platform key
+  const { data: unifiedKeyData } = useQuery<{ apiKey: string }>({
+    queryKey: ['unified-key'],
+    queryFn: () => apiFetch('/api/settings/api-key'),
+    enabled: isAdmin && !!userId && !keyData?.apiKey,
+  })
+
+  const chatApiKey = keyData?.apiKey || (isAdmin ? unifiedKeyData?.apiKey : undefined)
+
   const { data: fallbackEntries = [] } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback'],
     queryFn: () => apiFetch('/api/fallback'),
+    enabled: isAdmin,
   })
 
-  const availableModels = fallbackEntries.filter(e => e.keyCount > 0 && e.enabled)
+  const { data: userModels } = useQuery<{ models: { platform: string; model_id: string; display_name: string; size_label: string }[] }>({
+    queryKey: ['user/models'],
+    queryFn: () => apiFetch('/api/user/models'),
+    enabled: !!userId && !isAdmin,
+  })
+
+  const availableModels = isAdmin
+    ? fallbackEntries.filter(e => e.keyCount > 0 && e.enabled).map(e => ({
+        modelId: e.modelId,
+        displayName: e.displayName,
+        platform: e.platform,
+        key: String(e.modelDbId),
+      }))
+    : (userModels?.models ?? []).map(m => ({
+        modelId: m.model_id,
+        displayName: m.display_name,
+        platform: m.platform,
+        key: `${m.platform}:${m.model_id}`,
+      }))
+
+  // Load this user's private chat history when identity is known
+  useEffect(() => {
+    if (userId == null) return
+    const loaded = loadSessions(userId)
+    setSessions(loaded)
+    if (loaded.length > 0) {
+      setActiveSessionId(loaded[0].id)
+      setMessages(loaded[0].messages)
+    } else {
+      setActiveSessionId(null)
+      setMessages([])
+    }
+    setSessionsReady(true)
+  }, [userId])
 
   useEffect(() => {
-    persistSessions(sessions)
-  }, [sessions])
+    if (!sessionsReady || userId == null) return
+    persistSessions(userId, sessions)
+  }, [sessions, userId, sessionsReady])
 
   const switchToSession = useCallback((sessionId: string) => {
     setSessions((prev: ChatSession[]) => {
@@ -171,8 +241,12 @@ const ChatPage: FC = () => {
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      const ak = keyData?.apiKey
+      const ak = chatApiKey
       if (ak) headers['Authorization'] = `Bearer ${ak}`
+      else {
+        setMessages([...next, { role: 'assistant', content: 'Error: No personal API key yet. Wait for admin approval, or open My Account.' }])
+        return
+      }
 
       const body: Record<string, unknown> = {
         messages: next.map((m: ChatMessage) => ({ role: m.role, content: m.content })),
@@ -232,7 +306,7 @@ const ChatPage: FC = () => {
   const activeModelLabel =
     selectedModel === 'auto'
       ? 'Auto (fallback chain)'
-      : (availableModels.find((m: FallbackEntry) => m.modelId === selectedModel)?.displayName ?? selectedModel)
+      : (availableModels.find(m => m.modelId === selectedModel)?.displayName ?? selectedModel)
 
   const textareaStyle: CSSProperties = { height: 'auto', overflow: 'hidden' }
 
@@ -284,12 +358,6 @@ const ChatPage: FC = () => {
                 <Settings className="size-4" />
                 Settings
               </Button>
-              {userInfo?.user?.role === 'admin' && (
-                <Button variant="ghost" className="w-full justify-start gap-2 text-sm" onClick={() => navigate('/users')}>
-                  <Users className="size-4" />
-                  Users Panel
-                </Button>
-              )}
               <Button variant="ghost" className="w-full justify-start gap-2 text-sm text-destructive hover:text-destructive" onClick={() => { apiFetch('/api/auth/logout', { method: 'POST' }).then(() => window.location.reload()) }}>
                 <LogOut className="size-4" />
                 Sign out
@@ -311,8 +379,8 @@ const ChatPage: FC = () => {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="auto">Auto (fallback chain)</SelectItem>
-              {availableModels.map((m: FallbackEntry) => (
-                <SelectItem key={m.modelDbId} value={m.modelId}>
+              {availableModels.map((m) => (
+                <SelectItem key={m.key} value={m.modelId}>
                   <span className="flex items-center gap-2">
                     <span>{m.displayName}</span>
                     <span className="text-xs text-muted-foreground">{m.platform}</span>
@@ -384,7 +452,7 @@ const ChatPage: FC = () => {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder="Message ChatGPT..."
+                placeholder="Message…"
                 rows={1}
                 className="flex-1 resize-none bg-transparent text-sm focus:outline-none placeholder:text-muted-foreground min-h-[24px] max-h-[160px]"
                 style={textareaStyle}
@@ -398,7 +466,7 @@ const ChatPage: FC = () => {
                 {loading ? '...' : 'Send'}
               </Button>
             </div>
-            <p className="text-[11px] text-muted-foreground text-center mt-2">ChatGPT clone. Responses are routed through the proxy.</p>
+            <p className="text-[11px] text-muted-foreground text-center mt-2">Private to your account. Open Settings for API access, models, and analytics.</p>
           </div>
         </div>
       </div>

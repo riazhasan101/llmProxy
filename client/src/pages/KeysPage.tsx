@@ -10,7 +10,7 @@ import { PageHeader } from '@/components/page-header'
 import type { ApiKey, Platform } from '../../../shared/types'
 import { Pencil, ExternalLink } from 'lucide-react'
 import { formatSqliteUtcToLocalTime } from '@/lib/utils'
-
+ 
 // Small "Get API key" external link shown next to a provider (#137).
 function GetKeyLink({ url }: { url: string }) {
   if (!url) return null
@@ -123,9 +123,9 @@ function UnifiedKeySection() {
     <section className="rounded-3xl border bg-card p-5">
       <div className="flex items-start justify-between gap-4 mb-3">
         <div>
-          <h2 className="text-sm font-medium">Your unified API key</h2>
+          <h2 className="text-sm font-medium">Admin unified API key</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Use this as your OpenAI <code className="font-mono">api_key</code>; it authenticates requests to this proxy.
+            Platform-wide key with <strong>unlimited</strong> access to every provider key. Regular users get personal tokens from User Management — they never see this key.
           </p>
         </div>
         <Button
@@ -166,7 +166,7 @@ function UnifiedKeySection() {
         <span className="text-muted-foreground">Responses</span>
         <code className="font-mono">/v1/responses</code>
         <span className="text-muted-foreground">Embeddings</span>
-        <code className="font-mono">/v1/embeddings <span className="text-muted-foreground">(model: "auto" or a family from the Embeddings tab)</span></code>
+        <code className="font-mono">/v1/embeddings <span className="text-muted-foreground">(model: "auto" or a family from Settings → Models → Embeddings)</span></code>
       </div>
     </section>
   )
@@ -255,12 +255,13 @@ function CustomProviderSection() {
   )
 }
 
-export default function KeysPage() {
+export default function KeysPage({ embedded = false }: { embedded?: boolean }) {
   const queryClient = useQueryClient()
   const [platform, setPlatform] = useState<Platform | ''>('')
   const [apiKey, setApiKey] = useState('')
   const [accountId, setAccountId] = useState('')
   const [label, setLabel] = useState('')
+  const [sharePool, setSharePool] = useState(true)
   const [editingKeyId, setEditingKeyId] = useState<number | null>(null)
   const [editingLabel, setEditingLabel] = useState('')
   const editInputRef = useRef<HTMLInputElement>(null)
@@ -277,7 +278,7 @@ export default function KeysPage() {
   })
 
   const addKey = useMutation({
-    mutationFn: (body: { platform: string; key: string; label?: string }) =>
+    mutationFn: (body: { platform: string; key: string; label?: string; isPool?: boolean }) =>
       apiFetch('/api/keys', { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['keys'] })
@@ -287,6 +288,7 @@ export default function KeysPage() {
       setApiKey('')
       setAccountId('')
       setLabel('')
+      setSharePool(true)
     },
   })
 
@@ -328,10 +330,13 @@ export default function KeysPage() {
   })
 
   const updateKey = useMutation({
-    mutationFn: ({ id, label }: { id: number; label: string }) =>
+    mutationFn: ({ id, label, isPool }: { id: number; label?: string; isPool?: boolean }) =>
       apiFetch(`/api/keys/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ label }),
+        body: JSON.stringify({
+          ...(label !== undefined ? { label } : {}),
+          ...(isPool !== undefined ? { isPool } : {}),
+        }),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['keys'] })
@@ -372,7 +377,7 @@ export default function KeysPage() {
     if (needsAccountId && !accountId) return
     // Keyless providers submit an empty key; the backend stores a sentinel.
     const key = isKeyless ? '' : (needsAccountId ? `${accountId}:${apiKey}` : apiKey)
-    addKey.mutate({ platform, key, label: label || undefined })
+    addKey.mutate({ platform, key, label: label || undefined, isPool: sharePool })
   }
 
   const healthKeyMap = new Map<number, { status: string; lastCheckedAt: string | null }>()
@@ -385,17 +390,32 @@ export default function KeysPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Keys"
-        description="Provider credentials and the unified API key your apps connect with."
-        actions={
-          keys.length > 0 && (
+      {!embedded && (
+        <PageHeader
+          title="Keys"
+          description="Provider credentials and the unified API key your apps connect with."
+          actions={
+            keys.length > 0 && (
+              <Button variant="outline" size="sm" onClick={() => checkAll.mutate()} disabled={checkAll.isPending}>
+                {checkAll.isPending ? 'Checking…' : 'Check all'}
+              </Button>
+            )
+          }
+        />
+      )}
+      {embedded && (
+        <div className="flex items-center justify-between mb-4 gap-3">
+          <p className="text-sm text-muted-foreground">
+            Admin provider credentials. Turn on <strong className="text-foreground font-medium">Shared pool</strong> so all approved users can use them (with their limits).
+            Per-user extras stay under <strong className="text-foreground font-medium">My Accounts → User Management</strong>.
+          </p>
+          {keys.length > 0 && (
             <Button variant="outline" size="sm" onClick={() => checkAll.mutate()} disabled={checkAll.isPending}>
               {checkAll.isPending ? 'Checking…' : 'Check all'}
             </Button>
-          )
-        }
-      />
+          )}
+        </div>
+      )}
 
       <div className="space-y-8">
         <UnifiedKeySection />
@@ -446,6 +466,17 @@ export default function KeysPage() {
                   No API key needed: this provider's free tier is anonymous (rate-limited per IP).
                 </p>
               )}
+            </div>
+            <div className="space-y-1.5 w-full basis-full">
+              <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="rounded border"
+                  checked={sharePool}
+                  onChange={e => setSharePool(e.target.checked)}
+                />
+                Shared pool — all approved users can use this key (recommended)
+              </label>
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">Label</Label>
@@ -509,6 +540,15 @@ export default function KeysPage() {
                         <div key={k.id} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40 transition-colors">
                           <span className={`size-1.5 rounded-full flex-shrink-0 ${statusDot[status] ?? statusDot.unknown}`} />
                           <code className="text-xs font-mono flex-shrink-0">{k.maskedKey}</code>
+                          {k.isPool ? (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">
+                              Pool
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
+                              Admin only
+                            </span>
+                          )}
                           {isEditing ? (
                             <Input
                               ref={editInputRef}
@@ -539,6 +579,15 @@ export default function KeysPage() {
                               <Pencil className="size-3" />
                             </Button>
                           )}
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => updateKey.mutate({ id: k.id, isPool: !k.isPool })}
+                            disabled={updateKey.isPending}
+                            title={k.isPool ? 'Make admin-only' : 'Share with all users'}
+                          >
+                            {k.isPool ? 'Unshare' : 'Share'}
+                          </Button>
                           <Button variant="ghost" size="xs" onClick={() => checkKey.mutate(k.id)} disabled={checkKey.isPending}>
                             Check
                           </Button>

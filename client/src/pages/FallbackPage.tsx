@@ -422,7 +422,7 @@ function SortableRow({ row, rank, onToggle }: { row: Row; rank: number; onToggle
   )
 }
 
-export default function FallbackPage() {
+export default function FallbackPage({ embedded = false }: { embedded?: boolean }) {
   const queryClient = useQueryClient()
   const [localEntries, setLocalEntries] = useState<FallbackEntry[] | null>(null)
 
@@ -535,12 +535,20 @@ export default function FallbackPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Models"
-        description="Pick a routing strategy. In Manual mode you drag to set the order; the other strategies route by live score across reliability, speed and intelligence."
-        divider={false}
-        actions={<ModelsTabs />}
-      />
+      {!embedded && (
+        <PageHeader
+          title="Models"
+          description="Pick a routing strategy. In Manual mode you drag to set the order; the other strategies route by live score across reliability, speed and intelligence."
+          divider={false}
+          actions={<ModelsTabs />}
+        />
+      )}
+      {embedded && (
+        <div className="flex items-center justify-between mb-4">
+          <p className="text-sm text-muted-foreground">Configure fallback chain and routing (admin only).</p>
+          <ModelsTabs />
+        </div>
+      )}
 
       <div className="space-y-6">
         {/* Monthly token budget — moved to the top */}
@@ -597,7 +605,7 @@ export default function FallbackPage() {
         ) : ordered.length === 0 ? (
           <div className="rounded-3xl border border-dashed p-8 text-center">
             <p className="text-sm text-muted-foreground">
-              No models available. Add API keys on the <a href="/keys" className="underline text-foreground">Keys page</a> first.
+              No models available. Add API keys under <a href="/settings?tab=keys" className="underline text-foreground">Settings → Provider Keys</a> first.
             </p>
           </div>
         ) : (

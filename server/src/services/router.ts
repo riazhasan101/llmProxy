@@ -1,4 +1,4 @@
-﻿import { getDb, getSetting, setSetting } from '../db/index.js';
+import { getDb, getSetting, setSetting } from '../db/index.js';
 import { getProvider, resolveProvider } from '../providers/index.js';
 import { decrypt } from '../lib/crypto.js';
 import { canMakeRequest, canUseTokens, isOnCooldown, canUseProvider } from './ratelimit.js';
@@ -20,6 +20,9 @@ interface KeyRow {
   status: string;
   enabled: number;
   base_url: string | null;
+  user_id?: number | null;
+  paused?: number;
+  is_pool?: number;
 }
 
 // Chain row joined with the model fields the bandit needs to score it.
@@ -386,8 +389,16 @@ function orderChain(chain: ChainRow[], strategy: RoutingStrategy): ChainRow[] {
  * @param preferredModelDbId - try this model first (sticky session)
  * @param requireVision - only consider models that accept image input (#118)
  * @param requireTools - only consider models that emit structured tool_calls
+ * @param scopeUserId - when set, only use api_keys owned by this user
  */
-export function routeRequest(estimatedTokens = 1000, skipKeys?: Set<string>, preferredModelDbId?: number, requireVision = false, requireTools = false): RouteResult {
+export function routeRequest(
+  estimatedTokens = 1000,
+  skipKeys?: Set<string>,
+  preferredModelDbId?: number,
+  requireVision = false,
+  requireTools = false,
+  scopeUserId?: number | null,
+): RouteResult {
   const db = getDb();
 
   const strategy = getRoutingStrategy();
@@ -444,9 +455,16 @@ export function routeRequest(estimatedTokens = 1000, skipKeys?: Set<string>, pre
     if (!provider) continue;
 
     // Get enabled keys that have not already failed validation or decryption.
-    const keys = db.prepare(
-      "SELECT * FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown')"
-    ).all(entry.platform) as KeyRow[];
+    // Per-user scope: own keys (assigned/BYOK) OR shared pool keys.
+    // Admin/unified (scopeUserId null): all keys. Always skip paused keys.
+    const keys = (scopeUserId != null
+      ? db.prepare(
+          "SELECT * FROM api_keys WHERE platform = ? AND enabled = 1 AND paused = 0 AND status IN ('healthy', 'unknown') AND (user_id = ? OR is_pool = 1)",
+        ).all(entry.platform, scopeUserId)
+      : db.prepare(
+          "SELECT * FROM api_keys WHERE platform = ? AND enabled = 1 AND paused = 0 AND status IN ('healthy', 'unknown')",
+        ).all(entry.platform)
+    ) as KeyRow[];
 
     if (keys.length === 0) continue;
 

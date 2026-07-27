@@ -1,19 +1,44 @@
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
-const TOKEN_KEY = 'llmproxy_dashboard_token';
+const TOKEN_KEY = 'rizoticllm_dashboard_token';
+const LEGACY_TOKEN_KEYS = [
+  'reziticllm_dashboard_token',
+  'forgeroute_dashboard_token',
+  'llmproxy_dashboard_token',
+];
 
 // Dashboard session token (#35). Stored in localStorage; sent as a Bearer on
 // every /api request and cleared on a 401.
 export function getToken(): string | null {
-  try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+  try {
+    const current = localStorage.getItem(TOKEN_KEY);
+    if (current) return current;
+    for (const legacyKey of LEGACY_TOKEN_KEYS) {
+      const legacy = localStorage.getItem(legacyKey);
+      if (legacy) {
+        localStorage.setItem(TOKEN_KEY, legacy);
+        for (const k of LEGACY_TOKEN_KEYS) localStorage.removeItem(k);
+        return legacy;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 export function setToken(token: string): void {
-  try { localStorage.setItem(TOKEN_KEY, token); } catch { /* ignore */ }
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+    for (const k of LEGACY_TOKEN_KEYS) localStorage.removeItem(k);
+  } catch { /* ignore */ }
 }
 export function clearToken(): void {
-  try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    for (const k of LEGACY_TOKEN_KEYS) localStorage.removeItem(k);
+  } catch { /* ignore */ }
 }
 
-export const UNAUTHORIZED_EVENT = 'llmproxy:unauthorized';
+export const UNAUTHORIZED_EVENT = 'rizoticllm:unauthorized';
 
 export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const token = getToken();

@@ -1,12 +1,12 @@
 <div align="center">
 
-# LLMProxy
+# RizoticLLM
 
 **One OpenAI-compatible endpoint. Sixteen free LLM providers. ~1.7B tokens per month.**
 
 Aggregate the free tiers from Google, Groq, Cerebras, SambaNova, NVIDIA, Mistral, OpenRouter, GitHub Models, Cohere, Cloudflare, HuggingFace, Z.ai (Zhipu), Ollama, Kilo, Pollinations, and LLM7 — plus any custom OpenAI-compatible endpoint (llama.cpp, LM Studio, vLLM, local Ollama) — behind a single `/v1/chat/completions` endpoint. Keys are stored encrypted. A router picks the best available model for each request, falls over to the next provider when one is rate-limited, and tracks per-key usage so you stay under every free-tier cap.
 
-[![CI](https://github.com/riazhasan101/LLMProxy/actions/workflows/ci.yml/badge.svg)](https://github.com/riazhasan101/LLMProxy/actions/workflows/ci.yml)
+[![CI](https://github.com/riazhasan101/RizoticLLM/actions/workflows/ci.yml/badge.svg)](https://github.com/riazhasan101/RizoticLLM/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#contributing)
 
@@ -37,7 +37,7 @@ Aggregate the free tiers from Google, Groq, Cerebras, SambaNova, NVIDIA, Mistral
 
 Every serious AI lab now offers a free tier — a few million tokens a month, a few thousand requests a day. On its own each tier is a toy. Stacked together, they add up to roughly **1.7 billion tokens per month** of working inference capacity, across 100+ models from small-and-fast to reasonably capable.
 
-The problem is that stacking them by hand is painful: sixteen different SDKs, sixteen different rate limits, sixteen places a request can fail. LLMProxy collapses that into one OpenAI-compatible endpoint. Point any OpenAI client library at your local server, and it routes transparently across whichever providers you've added keys for.
+The problem is that stacking them by hand is painful: sixteen different SDKs, sixteen different rate limits, sixteen places a request can fail. RizoticLLM collapses that into one OpenAI-compatible endpoint. Point any OpenAI client library at your local server, and it routes transparently across whichever providers you've added keys for.
 
 ## Supported providers
 
@@ -81,7 +81,7 @@ Plus a **custom** provider — point at any OpenAI-compatible endpoint (llama.cp
 - **Per-key rate tracking** — RPM, RPD, TPM, and TPD counters per `(platform, model, key)` so the router always picks a key that's under its caps.
 - **Sticky sessions** — Multi-turn conversations keep talking to the same model for 30 minutes to avoid the hallucination spike that comes from mid-conversation model switches.
 - **Encrypted key storage** — API keys are encrypted with AES-256-GCM before hitting SQLite; decryption happens in-memory just before a request.
-- **Unified API key** — Clients authenticate to your proxy with a single `llmproxy-…` bearer token. You never expose upstream provider keys to your apps.
+- **Unified API key** — Clients authenticate to your proxy with a single `rizoticllm-…` bearer token. You never expose upstream provider keys to your apps.
 - **Dashboard login** — The admin UI and all `/api/*` routes are gated behind an email + password account (scrypt-hashed, session-token auth), set on first run. The `/v1` proxy keeps its own unified-key auth for apps.
 - **Health checks** — Periodic probes mark keys as `healthy`, `rate_limited`, `invalid`, or `error` so the router skips dead ones automatically.
 - **Admin dashboard** — React + Vite UI to manage keys, reorder the fallback chain, inspect analytics, and run prompts in a playground. Dark mode included.
@@ -103,24 +103,24 @@ PRs that add any of these are very welcome. See [Contributing](#contributing).
 
 ## Quick start
 
-**Recommended:** Docker Compose. It runs the API and dashboard together on port 3001 and persists SQLite in a named volume.
+**Recommended:** Docker Compose. It runs the API and dashboard together on port 3005 and persists SQLite in a named volume.
 
 **Prerequisites:** Docker, Docker Compose, OpenSSL.
 
 ```bash
 git clone [YOUR_REPO_URL]
-cd llmproxy
+cd rizoticllm
 
 # Generate an encryption key for at-rest key storage
 ENCRYPTION_KEY="$(openssl rand -hex 32)"
-printf "ENCRYPTION_KEY=%s\nPORT=3001\n" "$ENCRYPTION_KEY" > .env
+printf "ENCRYPTION_KEY=%s\nPORT=3005\n" "$ENCRYPTION_KEY" > .env
 
 docker compose up -d
 ```
 
-Open http://localhost:3001, add your provider keys on the **Keys** page, reorder the **Fallback Chain** to taste, and grab your unified API key from the **Keys** page header. That unified key is what you point your OpenAI SDK at.
+Open http://localhost:3005, add your provider keys on the **Keys** page, reorder the **Fallback Chain** to taste, and grab your unified API key from the **Keys** page header. That unified key is what you point your OpenAI SDK at.
 
-> **Reaching it from another machine?** By default the container is published only on `127.0.0.1`, so `http://<server-ip>:3001` won't load from another device (the page just hangs). To expose it on your LAN — e.g. a Raspberry Pi at `http://192.168.1.x:3001` — start it with `HOST_BIND=0.0.0.0`:
+> **Reaching it from another machine?** By default the container is published only on `127.0.0.1`, so `http://<server-ip>:3005` won't load from another device (the page just hangs). To expose it on your LAN — e.g. a Raspberry Pi at `http://192.168.1.x:3005` — start it with `HOST_BIND=0.0.0.0`:
 >
 > ```bash
 > HOST_BIND=0.0.0.0 docker compose up -d
@@ -134,11 +134,11 @@ Open http://localhost:3001, add your provider keys on the **Keys** page, reorder
 
 ```bash
 git clone [YOUR_REPO_URL]
-cd llmproxy
+cd rizoticllm
 npm install
 cp .env.example .env
 ENCRYPTION_KEY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
-printf "ENCRYPTION_KEY=%s\nPORT=3001\n" "$ENCRYPTION_KEY" > .env
+printf "ENCRYPTION_KEY=%s\nPORT=3005\n" "$ENCRYPTION_KEY" > .env
 npm run dev
 ```
 
@@ -156,24 +156,24 @@ For a production build without Docker:
 
 ```bash
 npm run build
-node server/dist/index.js     # server + dashboard both served on :3001
+node server/dist/index.js     # server + dashboard both served on :3005
 ```
 
 ## Docker
 
-LLMProxy publishes a single production image that contains the Express server and the built React dashboard:
+RizoticLLM publishes a single production image that contains the Express server and the built React dashboard:
 
 ```bash
-docker pull llmproxy:latest
+docker pull rizoticllm:latest
 ```
 docker compose up -d
 ```
-docker compose logs -f llmproxy
+docker compose logs -f rizoticllm
 ```
 
 By default the container's port is bound to `127.0.0.1` (localhost only). To reach the dashboard/API from another machine on your network, publish it on all interfaces with `HOST_BIND=0.0.0.0 docker compose up -d` — only on a trusted LAN, since the proxy is single-user.
 
-SQLite data is stored in the `llmproxy-data` volume at `/app/server/data`. Keep the same `.env` `ENCRYPTION_KEY` and volume when upgrading, because provider keys are encrypted at rest.
+SQLite data is stored in the `rizoticllm-data` volume at `/app/server/data`. Keep the same `.env` `ENCRYPTION_KEY` and volume when upgrading, because provider keys are encrypted at rest.
 
 More Docker operations and examples live in [docker/README.md](./docker/README.md).
 
@@ -183,14 +183,14 @@ A native menu-bar app lives in [`desktop/`](./desktop): the entire router +
 dashboard running locally from your tray, with a glass popover showing live
 request stats.
 
-![LLMProxy desktop app](repo-assets/desktop.png)
+![RizoticLLM desktop app](repo-assets/desktop.png)
 
 No published binaries — it builds from this repo in a few minutes:
 
 ```bash
 npm install
-npm run desktop:dist        # macOS → desktop/dist-electron/LLMProxy-…-arm64.dmg
-npm run desktop:dist:win    # Windows → desktop/dist-electron/LLMProxy-…-x64 installer
+npm run desktop:dist        # macOS → desktop/dist-electron/RizoticLLM-…-arm64.dmg
+npm run desktop:dist:win    # Windows → desktop/dist-electron/RizoticLLM-…-x64 installer
 ```
 
 > **Windows:** the build config is in place but not tested yet — if you try it,
@@ -209,8 +209,8 @@ Any OpenAI-compatible client works. Examples:
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="http://localhost:3001/v1",
-    api_key="llmproxy-your-unified-key",
+    base_url="http://localhost:3005/v1",
+    api_key="rizoticllm-your-unified-key",
 )
 
 resp = client.chat.completions.create(
@@ -224,8 +224,8 @@ print("Routed via:", resp.headers.get("x-routed-via"))
 **curl**
 
 ```bash
-curl http://localhost:3001/v1/chat/completions \
-  -H "Authorization: Bearer llmproxy-your-unified-key" \
+curl http://localhost:3005/v1/chat/completions \
+  -H "Authorization: Bearer rizoticllm-your-unified-key" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "auto",
@@ -322,8 +322,8 @@ print(len(resp.data), "vectors of", len(resp.data[0].embedding), "dims")
 ```
 
 ```bash
-curl http://localhost:3001/v1/embeddings \
-  -H "Authorization: Bearer llmproxy-your-unified-key" \
+curl http://localhost:3005/v1/embeddings \
+  -H "Authorization: Bearer rizoticllm-your-unified-key" \
   -H "Content-Type: application/json" \
   -d '{"model": "auto", "input": "hello world"}'
 ```
@@ -368,8 +368,8 @@ Request volume, success rate, tokens in and out, average latency, and per-provid
 ## How it works
 
 ```
-┌──────────────────┐   Bearer llmproxy-…   ┌─────────────────────────┐
-│  OpenAI SDK /    │ ──────────────────────▶ │  Express proxy (:3001)  │
+┌──────────────────┐   Bearer rizoticllm-…   ┌─────────────────────────┐
+│  OpenAI SDK /    │ ──────────────────────▶ │  Express proxy (:3005)  │
 │  curl / any      │ ◀────────────────────── │  /v1/chat/completions   │
 │  OpenAI client   │      streamed tokens    └────────────┬────────────┘
 └──────────────────┘                                      │
@@ -420,7 +420,7 @@ Contributors very welcome! Good first PRs:
 
 ```bash
 npm install
-npm run dev      # server on :3001, dashboard on :5173, both with HMR
+npm run dev      # server on :3005, dashboard on :5173, both with HMR
 npm test         # server vitest; also runs client tests if the workspace adds them
 npm run build    # compile server and dashboard
 ```

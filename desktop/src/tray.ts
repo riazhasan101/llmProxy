@@ -16,7 +16,7 @@ export function buildTray(port: number, token: string): Tray {
   icon.setTemplateImage(true); // auto light/dark tint in the macOS menu bar
 
   tray = new Tray(icon);
-tray.setToolTip('LLMProxy — local LLM router');
+tray.setToolTip('RizoticLLM — local LLM router');
 
   tray.on('click', () => togglePopover(tray!));
   tray.on('right-click', () => {
@@ -24,7 +24,7 @@ tray.setToolTip('LLMProxy — local LLM router');
       { label: `Running on 127.0.0.1:${port}`, enabled: false },
       { label: 'Open Dashboard', click: () => openDashboard(port, token) },
       { type: 'separator' },
-{ label: 'Quit LLMProxy', click: () => app.quit() },
+{ label: 'Quit RizoticLLM', click: () => app.quit() },
     ]));
   });
 

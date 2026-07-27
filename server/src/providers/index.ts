@@ -1,4 +1,4 @@
-import type { Platform } from '@llmproxy/shared/types.js';
+import type { Platform } from '@rizoticllm/shared/types.js';
 import type { BaseProvider } from './base.js';
 import { GoogleProvider } from './google.js';
 import { OpenAICompatProvider } from './openai-compat.js';
@@ -55,8 +55,8 @@ register(new OpenAICompatProvider({
   name: 'OpenRouter',
   baseUrl: 'https://openrouter.ai/api/v1',
   extraHeaders: {
-    'HTTP-Referer': 'http://localhost:3001',
-    'X-Title': 'LLMProxy',
+    'HTTP-Referer': 'http://localhost:3005',
+    'X-Title': 'RizoticLLM',
   },
 }));
 

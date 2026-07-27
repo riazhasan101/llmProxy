@@ -1,11 +1,11 @@
-﻿import type {
+import type {
   ChatMessage,
   ChatCompletionResponse,
   ChatCompletionChunk,
   ChatToolDefinition,
   ChatToolChoice,
   Platform,
-} from '@llmproxy/shared/types.js';
+} from '@rizoticllm/shared/types.js';
 
 export interface CompletionOptions {
   model?: string;

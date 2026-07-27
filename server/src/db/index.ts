@@ -1,4 +1,4 @@
-﻿import crypto from 'crypto';
+import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
@@ -8,6 +8,10 @@ import { applyModelPricing } from './model-pricing.js';
 import { ensureUserRoles } from './migrations/ensure-user-roles.js';
 import { migrateUserApiKeys } from './migrations/migrate-user-api-keys.js';
 import { migrateUserPersonalToken } from './migrations/migrate-user-personal-token.js';
+import { ensureUserStatus } from './migrations/ensure-user-status.js';
+import { ensureUserProfile } from './migrations/ensure-user-profile.js';
+import { ensureBlockedIdentities } from './migrations/ensure-blocked-identities.js';
+import { ensureKeyPool } from './migrations/ensure-key-pool.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.resolve(__dirname, '../../data/freeapi.db');
@@ -65,7 +69,11 @@ export function initDb(dbPath?: string): Database.Database {
   // (drives the realistic "Est. savings" analytics stat).
   applyModelPricing(db);
   ensureUserRoles(db);
+  ensureUserStatus(db);
+  ensureUserProfile(db);
+  ensureBlockedIdentities(db);
   migrateUserApiKeys(db);
+  ensureKeyPool(db);
   migrateUserPersonalToken(db);
   migrateEmbeddingsV1(db);
   ensureUnifiedKey(db);
@@ -180,6 +188,7 @@ function createTables(db: Database.Database) {
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       personal_token TEXT UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'declined')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_users_personal_token ON users(personal_token);
@@ -1831,7 +1840,7 @@ function backfillFallback(db: Database.Database) {
 function ensureUnifiedKey(db: Database.Database) {
   const existing = db.prepare("SELECT value FROM settings WHERE key = 'unified_api_key'").get() as { value: string } | undefined;
   if (!existing) {
-    const key = `llmproxy-${crypto.randomBytes(24).toString('hex')}`;
+    const key = `rizoticllm-${crypto.randomBytes(24).toString('hex')}`;
     db.prepare("INSERT INTO settings (key, value) VALUES ('unified_api_key', ?)").run(key);
     console.log(`\n  Your unified API key: ${key}\n`);
   }
@@ -1845,7 +1854,7 @@ export function getUnifiedApiKey(): string {
 
 export function regenerateUnifiedKey(): string {
   const db = getDb();
-    const key = `llmproxy-${crypto.randomBytes(24).toString('hex')}`;
+    const key = `rizoticllm-${crypto.randomBytes(24).toString('hex')}`;
     db.prepare("UPDATE settings SET value = ? WHERE key = 'unified_api_key'").run(key);
     return key;
 }

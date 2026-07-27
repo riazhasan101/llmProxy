@@ -1,7 +1,7 @@
 {
-  "name": "llmproxy-desktop",
+  "name": "rizoticllm-desktop",
   "version": "0.1.0",
-  "description": "LLMProxy menu-bar app — local OpenAI-compatible LLM router",
+  "description": "RizoticLLM menu-bar app — local OpenAI-compatible LLM router",
   "private": true,
   "type": "module",
   "main": "build/main.mjs",

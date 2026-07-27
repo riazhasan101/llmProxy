@@ -22,19 +22,46 @@ const addKeySchema = z.object({
   platform: z.enum(PLATFORMS),
   key: z.string().optional(),
   label: z.string().optional(),
+  /** Shared with all approved users (default true). */
+  isPool: z.boolean().optional(),
 });
 
 const updateKeySchema = z.object({
   enabled: z.boolean().optional(),
   label: z.string().optional(),
-}).refine(data => data.enabled !== undefined || data.label !== undefined, {
-  message: 'At least one of enabled or label must be provided',
+  isPool: z.boolean().optional(),
+}).refine(data => data.enabled !== undefined || data.label !== undefined || data.isPool !== undefined, {
+  message: 'At least one of enabled, label, or isPool must be provided',
 });
 
-// List all keys (masked)
-keysRouter.get('/', (_req: Request, res: Response) => {
+/** Session user id from requireAuth (keys routes are admin-only). */
+function sessionUserId(req: Request): number | null {
+  const user = (req as Request & { user?: { userId: number } }).user;
+  return user?.userId ?? null;
+}
+
+/**
+ * Platform/admin keys only — never other users' assigned keys.
+ * Legacy rows with user_id NULL count as admin platform keys.
+ */
+function isAdminOwnedKey(row: { user_id: number | null }, adminId: number): boolean {
+  return row.user_id == null || row.user_id === adminId;
+}
+
+const ADMIN_KEY_FILTER = `(user_id IS NULL OR user_id = ?)`;
+
+// List admin/platform keys only (masked). User-assigned keys live under User Management.
+keysRouter.get('/', (req: Request, res: Response) => {
+  const adminId = sessionUserId(req);
+  if (adminId == null) {
+    res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    return;
+  }
+
   const db = getDb();
-  const rows = db.prepare('SELECT * FROM api_keys ORDER BY created_at DESC').all() as any[];
+  const rows = db.prepare(
+    `SELECT * FROM api_keys WHERE ${ADMIN_KEY_FILTER} ORDER BY created_at DESC`,
+  ).all(adminId) as any[];
 
   const keys = rows.map(row => {
     let maskedKey = '****';
@@ -52,6 +79,7 @@ keysRouter.get('/', (_req: Request, res: Response) => {
       baseUrl: row.base_url ?? null,
       status: row.status,
       enabled: row.enabled === 1,
+      isPool: row.is_pool === 1,
       createdAt: row.created_at,
       lastCheckedAt: row.last_checked_at,
     };
@@ -60,8 +88,14 @@ keysRouter.get('/', (_req: Request, res: Response) => {
   res.json(keys);
 });
 
-// Add a key
+// Add a key owned by the admin (not a regular user — use /api/user-keys for that)
 keysRouter.post('/', (req: Request, res: Response) => {
+  const adminId = sessionUserId(req);
+  if (adminId == null) {
+    res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    return;
+  }
+
   const parsed = addKeySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
@@ -69,6 +103,7 @@ keysRouter.post('/', (req: Request, res: Response) => {
   }
 
   const { platform, label } = parsed.data;
+  const isPool = parsed.data.isPool !== false; // default: shared pool
   const isKeyless = resolveProvider(platform)?.keyless === true;
   const rawKey = parsed.data.key?.trim() ?? '';
 
@@ -86,9 +121,12 @@ keysRouter.post('/', (req: Request, res: Response) => {
   // A keyless provider needs only one sentinel row — re-enable an existing one
   // instead of piling up duplicates each time the user clicks "Add".
   if (isKeyless) {
-    const existing = db.prepare('SELECT id FROM api_keys WHERE platform = ? LIMIT 1').get(platform) as { id: number } | undefined;
+    const existing = db.prepare(
+      `SELECT id FROM api_keys WHERE platform = ? AND ${ADMIN_KEY_FILTER} LIMIT 1`,
+    ).get(platform, adminId) as { id: number } | undefined;
     if (existing) {
-      db.prepare("UPDATE api_keys SET enabled = 1, status = 'unknown' WHERE id = ?").run(existing.id);
+      db.prepare("UPDATE api_keys SET enabled = 1, status = 'unknown', user_id = ?, is_pool = ? WHERE id = ?")
+        .run(adminId, isPool ? 1 : 0, existing.id);
       res.status(200).json({
         id: existing.id,
         platform,
@@ -96,6 +134,7 @@ keysRouter.post('/', (req: Request, res: Response) => {
         maskedKey: maskKey(keyToStore),
         status: 'unknown',
         enabled: true,
+        isPool,
       });
       return;
     }
@@ -103,9 +142,9 @@ keysRouter.post('/', (req: Request, res: Response) => {
 
   const { encrypted, iv, authTag } = encrypt(keyToStore);
   const result = db.prepare(`
-    INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
-    VALUES (?, ?, ?, ?, ?, 'unknown', 1)
-  `).run(platform, label ?? '', encrypted, iv, authTag);
+    INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, user_id, created_by, is_pool)
+    VALUES (?, ?, ?, ?, ?, 'unknown', 1, ?, ?, ?)
+  `).run(platform, label ?? '', encrypted, iv, authTag, adminId, adminId, isPool ? 1 : 0);
 
   res.status(201).json({
     id: result.lastInsertRowid,
@@ -114,6 +153,7 @@ keysRouter.post('/', (req: Request, res: Response) => {
     maskedKey: maskKey(keyToStore),
     status: 'unknown',
     enabled: true,
+    isPool,
   });
 });
 
@@ -133,6 +173,12 @@ const customProviderSchema = z.object({
 });
 
 keysRouter.post('/custom', (req: Request, res: Response) => {
+  const adminId = sessionUserId(req);
+  if (adminId == null) {
+    res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    return;
+  }
+
   const parsed = customProviderSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
@@ -151,20 +197,21 @@ keysRouter.post('/custom', (req: Request, res: Response) => {
     // One 'custom' key row PER ENDPOINT (matched on base_url). Re-submitting
     // the same endpoint updates its key/label; a new base_url gets its own
     // row instead of clobbering the previous provider. (#212)
-    const existing = db.prepare("SELECT id FROM api_keys WHERE platform = 'custom' AND base_url = ? LIMIT 1")
-      .get(baseUrl) as { id: number } | undefined;
+    const existing = db.prepare(
+      `SELECT id, user_id FROM api_keys WHERE platform = 'custom' AND base_url = ? AND ${ADMIN_KEY_FILTER} LIMIT 1`,
+    ).get(baseUrl, adminId) as { id: number; user_id: number | null } | undefined;
     let keyId: number;
     if (existing) {
       const { encrypted, iv, authTag } = encrypt(rawKey);
-      db.prepare("UPDATE api_keys SET label = ?, encrypted_key = ?, iv = ?, auth_tag = ?, status = 'unknown', enabled = 1 WHERE id = ?")
-        .run(label, encrypted, iv, authTag, existing.id);
+      db.prepare("UPDATE api_keys SET label = ?, encrypted_key = ?, iv = ?, auth_tag = ?, status = 'unknown', enabled = 1, user_id = ?, is_pool = 1 WHERE id = ?")
+        .run(label, encrypted, iv, authTag, adminId, existing.id);
       keyId = existing.id;
     } else {
       const { encrypted, iv, authTag } = encrypt(rawKey);
       const r = db.prepare(`
-        INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
-        VALUES ('custom', ?, ?, ?, ?, 'unknown', 1, ?)
-      `).run(label, encrypted, iv, authTag, baseUrl);
+        INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url, user_id, created_by, is_pool)
+        VALUES ('custom', ?, ?, ?, ?, 'unknown', 1, ?, ?, ?, 1)
+      `).run(label, encrypted, iv, authTag, baseUrl, adminId, adminId);
       keyId = Number(r.lastInsertRowid);
     }
 
@@ -208,6 +255,12 @@ keysRouter.post('/custom', (req: Request, res: Response) => {
 
 // Delete a key
 keysRouter.delete('/:id', (req: Request, res: Response) => {
+  const adminId = sessionUserId(req);
+  if (adminId == null) {
+    res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    return;
+  }
+
   const id = parseInt(req.params.id as string, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: { message: 'Invalid key ID' } });
@@ -215,8 +268,10 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   }
 
   const db = getDb();
-  const row = db.prepare('SELECT platform FROM api_keys WHERE id = ?').get(id) as { platform: string } | undefined;
-  if (!row) {
+  const row = db.prepare('SELECT platform, user_id FROM api_keys WHERE id = ?').get(id) as
+    | { platform: string; user_id: number | null }
+    | undefined;
+  if (!row || !isAdminOwnedKey(row, adminId)) {
     res.status(404).json({ error: { message: 'Key not found' } });
     return;
   }
@@ -243,8 +298,14 @@ keysRouter.delete('/:id', (req: Request, res: Response) => {
   res.json({ success: true });
 });
 
-// Toggle all keys for a platform
+// Toggle all admin/platform keys for a platform (does not touch user-assigned keys)
 keysRouter.patch('/platform/:platform', (req: Request, res: Response) => {
+  const adminId = sessionUserId(req);
+  if (adminId == null) {
+    res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    return;
+  }
+
   const platform = req.params.platform as string;
   if (!(PLATFORMS as readonly string[]).includes(platform)) {
     res.status(400).json({ error: { message: `Invalid platform '${platform}'` } });
@@ -258,13 +319,21 @@ keysRouter.patch('/platform/:platform', (req: Request, res: Response) => {
   }
 
   const db = getDb();
-  const result = db.prepare('UPDATE api_keys SET enabled = ? WHERE platform = ?').run(enabled ? 1 : 0, platform);
+  const result = db.prepare(
+    `UPDATE api_keys SET enabled = ? WHERE platform = ? AND ${ADMIN_KEY_FILTER}`,
+  ).run(enabled ? 1 : 0, platform, adminId);
 
   res.json({ success: true, enabled, updatedKeys: result.changes });
 });
 
 // Update key (toggle enable/disable or edit label)
 keysRouter.patch('/:id', (req: Request, res: Response) => {
+  const adminId = sessionUserId(req);
+  if (adminId == null) {
+    res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    return;
+  }
+
   const id = parseInt(req.params.id as string, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: { message: 'Invalid key ID' } });
@@ -277,7 +346,16 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     return;
   }
 
-  const { enabled, label } = parsed.data;
+  const db = getDb();
+  const existing = db.prepare('SELECT user_id FROM api_keys WHERE id = ?').get(id) as
+    | { user_id: number | null }
+    | undefined;
+  if (!existing || !isAdminOwnedKey(existing, adminId)) {
+    res.status(404).json({ error: { message: 'Key not found' } });
+    return;
+  }
+
+  const { enabled, label, isPool } = parsed.data;
   const updates: string[] = [];
   const values: (string | number)[] = [];
 
@@ -289,10 +367,13 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     updates.push('label = ?');
     values.push(label);
   }
+  if (isPool !== undefined) {
+    updates.push('is_pool = ?');
+    values.push(isPool ? 1 : 0);
+  }
 
   values.push(id);
 
-  const db = getDb();
   const result = db.prepare(`UPDATE api_keys SET ${updates.join(', ')} WHERE id = ?`).run(...values);
 
   if (result.changes === 0) {
@@ -303,6 +384,7 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   const response: Record<string, unknown> = { success: true };
   if (enabled !== undefined) response.enabled = enabled;
   if (label !== undefined) response.label = label;
+  if (isPool !== undefined) response.isPool = isPool;
   res.json(response);
 });
 

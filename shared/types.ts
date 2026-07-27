@@ -64,6 +64,8 @@ export interface ApiKey {
   maskedKey: string;
   status: KeyStatus;
   enabled: boolean;
+  /** Shared with all approved users when true. */
+  isPool?: boolean;
   createdAt: string;
   lastCheckedAt: string | null;
 }
@@ -72,6 +74,7 @@ export interface ApiKeyCreate {
   platform: Platform;
   key: string;
   label?: string;
+  isPool?: boolean;
 }
 
 // ---- Fallback Config ----

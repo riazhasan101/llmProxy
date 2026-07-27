@@ -64,7 +64,7 @@ describe('Virtual "auto" model', () => {
     expect(body.data[0]).toMatchObject({
       id: 'auto',
       object: 'model',
-      owned_by: 'LLMProxy',
+      owned_by: 'RizoticLLM',
     });
     // Real catalog models still follow.
     expect(body.data.length).toBeGreaterThan(1);
