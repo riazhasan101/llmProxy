@@ -349,6 +349,14 @@ export function isRetryableError(err: any): boolean {
     // which comes from the OpenAI-compat provider's error formatting, not
     // a bare "400" which is deliberately non-retryable for validation errors.
     || msg.includes('api error 400')
+    // 401/403/410 from an upstream provider (formatted "… API error 403 …"):
+    // the key may lack Inference Providers permission, be revoked, or the
+    // model may be gone (Ollama 410). Fail over to the next provider instead
+    // of failing the whole request. Bare "403 Forbidden" (our own auth gate)
+    // stays non-retryable.
+    || msg.includes('api error 401')
+    || msg.includes('api error 403')
+    || msg.includes('api error 410')
     // 402: this provider/key is out of credits (e.g. HuggingFace Router
     // "API error 402: Payment required"). The SAME model often lives on another
     // provider (Kimi K2.6 is on HF + Cloudflare + NVIDIA), so fail over instead

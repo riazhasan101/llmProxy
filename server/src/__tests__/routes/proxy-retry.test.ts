@@ -86,11 +86,17 @@ describe('isRetryableError', () => {
       expect(isRetryableError(new Error('ECONNREFUSED'))).toBe(true);
     });
 
-    it('4xx auth/validation errors are NOT retryable', () => {
+    it('bare 4xx auth/validation errors are NOT retryable', () => {
       expect(isRetryableError(new Error('401 Unauthorized'))).toBe(false);
       expect(isRetryableError(new Error('403 Forbidden'))).toBe(false);
       expect(isRetryableError(new Error('400 Bad Request'))).toBe(false);
       expect(isRetryableError(new Error('Invalid API key'))).toBe(false);
+    });
+
+    it('upstream provider API error 401/403/410 fails over to the next route', () => {
+      expect(isRetryableError(new Error('HuggingFace Router API error 403: Forbidden'))).toBe(true);
+      expect(isRetryableError(new Error('Groq API error 401: Invalid API Key'))).toBe(true);
+      expect(isRetryableError(new Error('Ollama Cloud API error 410: Gone'))).toBe(true);
     });
   });
 });
