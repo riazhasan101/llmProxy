@@ -20,6 +20,7 @@ interface UserStatus {
     tokens_used_today: number
     tokens_used_month: number
     disabled: number
+    use_own_keys: number
     created_at: string
   }
   usage: {
@@ -83,16 +84,18 @@ export default function AccountPage({
     enabled: section === 'keys',
   })
 
-  const { data: poolStatus } = useQuery<{ poolEnabled: boolean; platforms: string[] }>({
+  const { data: poolStatus } = useQuery<{ poolEnabled: boolean; platforms: string[]; useOwnKeys?: boolean }>({
     queryKey: ['user/pool-status'],
     queryFn: () => apiFetch('/api/user/pool-status'),
     enabled: section === 'keys' || section === 'models',
   })
 
+  const useOwnKeys = (userInfo?.user?.use_own_keys ?? 0) === 1
+
   const { data: providerKeys, refetch: refetchProviderKeys } = useQuery<{ keys: ProviderKeyRow[] }>({
     queryKey: ['user/provider-keys'],
     queryFn: () => apiFetch('/api/user/provider-keys'),
-    enabled: section === 'keys',
+    enabled: section === 'keys' && !!userInfo && useOwnKeys,
   })
 
   const { data: models } = useQuery<{ models: { platform: string; model_id: string; display_name: string; size_label: string }[] }>({
@@ -258,15 +261,28 @@ export default function AccountPage({
 
               {isUser && (
                 <div className="rounded-xl bg-muted/40 p-3 text-xs text-muted-foreground space-y-1">
-                  <p className="font-medium text-foreground">Shared pool</p>
-                  {poolStatus?.poolEnabled ? (
-                    <p>
-                      You automatically use admin pool keys for:{' '}
-                      <strong className="text-foreground">{poolStatus.platforms.join(', ')}</strong>.
-                      Your usage stays within your account limits.
-                    </p>
+                  {useOwnKeys ? (
+                    <>
+                      <p className="font-medium text-foreground">Own keys mode</p>
+                      <p>
+                        Your account uses only provider keys assigned to you or that you add below.
+                        Limits: RPM {userInfo?.user.rpm_limit ?? '—'} · RPD {userInfo?.user.rpd_limit ?? '—'} · monthly tokens{' '}
+                        {(userInfo?.user.monthly_token_budget ?? 0) < 0 ? '∞' : (userInfo?.user.monthly_token_budget ?? 0).toLocaleString()}.
+                      </p>
+                    </>
                   ) : (
-                    <p>No shared pool yet — ask an admin to add provider keys, or add your own BYOK below.</p>
+                    <>
+                      <p className="font-medium text-foreground">Shared admin pool</p>
+                      {poolStatus?.poolEnabled ? (
+                        <p>
+                          You use admin pool keys for:{' '}
+                          <strong className="text-foreground">{poolStatus.platforms.join(', ')}</strong>.
+                          Usage stays within your account limits (RPM / RPD / monthly tokens).
+                        </p>
+                      ) : (
+                        <p>No shared pool yet — ask an admin to add provider keys, or ask them to enable Own keys for your account.</p>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -279,12 +295,12 @@ export default function AccountPage({
               </div>
             </div>
 
-            {isUser && (
+            {isUser && useOwnKeys && (
               <div className="rounded-3xl border bg-card p-6 space-y-4">
                 <div>
                   <h3 className="text-sm font-medium mb-1">My provider keys (BYOK)</h3>
                   <p className="text-xs text-muted-foreground">
-                    Optional. Add your own free-tier keys on top of the shared pool. Admin-assigned keys also appear here.
+                    Add your own free-tier keys. Admin-assigned keys also appear here. Shared admin pool is off for your account.
                   </p>
                 </div>
 
@@ -381,7 +397,9 @@ export default function AccountPage({
           <div className="rounded-3xl border bg-card p-6">
             <h3 className="text-sm font-medium mb-1">Available Models</h3>
             <p className="text-xs text-muted-foreground mb-3">
-              From the shared pool{poolStatus?.poolEnabled ? ` (${poolStatus.platforms.join(', ')})` : ''} plus any keys assigned to you or added as BYOK.
+              {useOwnKeys
+                ? 'From your own assigned / BYOK provider keys.'
+                : `From the shared admin pool${poolStatus?.poolEnabled ? ` (${poolStatus.platforms.join(', ')})` : ''}.`}
             </p>
             <div className="space-y-2">
               {models?.models?.length ? models.models.map(m => (

@@ -21,10 +21,12 @@ export interface ProxyAuthUser {
   monthly_token_budget: number;
   tokens_used_today: number;
   tokens_used_month: number;
+  /** 1 = own assigned/BYOK keys only; 0 = shared admin pool only. */
+  use_own_keys: number;
 }
 
 export interface ProxyAuthResult {
-  /** Unified key or admin → all provider keys. Regular user → only their keys. */
+  /** Unified key or admin → all provider keys. Regular user → scoped by use_own_keys. */
   scopeUserId: number | null;
   user: ProxyAuthUser | null;
   isAdmin: boolean;
@@ -42,7 +44,7 @@ function loadUser(userId: number): ProxyAuthUser | null {
   const row = getDb().prepare(`
     SELECT id, email, role, status, disabled,
            rpm_limit, rpd_limit, monthly_token_budget,
-           tokens_used_today, tokens_used_month
+           tokens_used_today, tokens_used_month, use_own_keys
     FROM users WHERE id = ?
   `).get(userId) as (Omit<ProxyAuthUser, 'userId'> & { id: number }) | undefined;
   if (!row) return null;
@@ -57,6 +59,7 @@ function loadUser(userId: number): ProxyAuthUser | null {
     monthly_token_budget: row.monthly_token_budget,
     tokens_used_today: row.tokens_used_today,
     tokens_used_month: row.tokens_used_month,
+    use_own_keys: row.use_own_keys ?? 0,
   };
 }
 
@@ -115,6 +118,46 @@ export function checkUserBudget(user: ProxyAuthUser | null): string | null {
     return 'Monthly token budget exceeded. Contact an administrator.';
   }
   return null;
+}
+
+/**
+ * Enforce per-user RPM (requests in last 60s) and RPD (requests today UTC date).
+ * Counts rows in `requests` attributed to this user. Admins / -1 = unlimited.
+ */
+export function checkUserRateLimits(user: ProxyAuthUser | null): string | null {
+  if (!user || user.role === 'admin') return null;
+
+  const db = getDb();
+  const rpm = user.rpm_limit;
+  if (rpm != null && rpm >= 0) {
+    const row = db.prepare(`
+      SELECT COUNT(*) AS c FROM requests
+      WHERE user_id = ?
+        AND created_at >= datetime('now', '-60 seconds')
+    `).get(user.userId) as { c: number };
+    if (row.c >= rpm) {
+      return `User rate limit exceeded: ${rpm} requests per minute. Contact an administrator.`;
+    }
+  }
+
+  const rpd = user.rpd_limit;
+  if (rpd != null && rpd >= 0) {
+    const row = db.prepare(`
+      SELECT COUNT(*) AS c FROM requests
+      WHERE user_id = ?
+        AND date(created_at) = date('now')
+    `).get(user.userId) as { c: number };
+    if (row.c >= rpd) {
+      return `User rate limit exceeded: ${rpd} requests per day. Contact an administrator.`;
+    }
+  }
+
+  return null;
+}
+
+/** Monthly budget + RPM/RPD in one call. */
+export function checkUserLimits(user: ProxyAuthUser | null): string | null {
+  return checkUserBudget(user) ?? checkUserRateLimits(user);
 }
 
 export function incrementUserTokenUsage(userId: number, tokens: number): void {

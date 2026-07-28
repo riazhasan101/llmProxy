@@ -389,7 +389,9 @@ function orderChain(chain: ChainRow[], strategy: RoutingStrategy): ChainRow[] {
  * @param preferredModelDbId - try this model first (sticky session)
  * @param requireVision - only consider models that accept image input (#118)
  * @param requireTools - only consider models that emit structured tool_calls
- * @param scopeUserId - when set, only use api_keys owned by this user
+ * @param scopeUserId - when set, only use api_keys for this user (mode via use_own_keys)
+ * @param useOwnKeys - when scopeUserId set: true = own keys only, false = pool only.
+ *   If omitted, loaded from users.use_own_keys.
  */
 export function routeRequest(
   estimatedTokens = 1000,
@@ -398,11 +400,19 @@ export function routeRequest(
   requireVision = false,
   requireTools = false,
   scopeUserId?: number | null,
+  useOwnKeys?: boolean,
 ): RouteResult {
   const db = getDb();
 
   const strategy = getRoutingStrategy();
   if (strategy !== 'priority') refreshStatsCache(db);
+
+  let ownKeysMode = useOwnKeys;
+  if (scopeUserId != null && ownKeysMode === undefined) {
+    const row = db.prepare('SELECT use_own_keys FROM users WHERE id = ?').get(scopeUserId) as
+      | { use_own_keys: number } | undefined;
+    ownKeysMode = (row?.use_own_keys ?? 0) === 1;
+  }
 
   // Get the enabled fallback chain joined with the fields the scorer needs.
   const chain = db.prepare(`
@@ -455,12 +465,16 @@ export function routeRequest(
     if (!provider) continue;
 
     // Get enabled keys that have not already failed validation or decryption.
-    // Per-user scope: own keys (assigned/BYOK) OR shared pool keys.
+    // Per-user: own keys only (use_own_keys=1) OR shared pool only (use_own_keys=0).
     // Admin/unified (scopeUserId null): all keys. Always skip paused keys.
     const keys = (scopeUserId != null
-      ? db.prepare(
-          "SELECT * FROM api_keys WHERE platform = ? AND enabled = 1 AND paused = 0 AND status IN ('healthy', 'unknown') AND (user_id = ? OR is_pool = 1)",
-        ).all(entry.platform, scopeUserId)
+      ? (ownKeysMode
+          ? db.prepare(
+              "SELECT * FROM api_keys WHERE platform = ? AND enabled = 1 AND paused = 0 AND status IN ('healthy', 'unknown') AND user_id = ? AND is_pool = 0",
+            ).all(entry.platform, scopeUserId)
+          : db.prepare(
+              "SELECT * FROM api_keys WHERE platform = ? AND enabled = 1 AND paused = 0 AND status IN ('healthy', 'unknown') AND is_pool = 1",
+            ).all(entry.platform))
       : db.prepare(
           "SELECT * FROM api_keys WHERE platform = ? AND enabled = 1 AND paused = 0 AND status IN ('healthy', 'unknown')",
         ).all(entry.platform)

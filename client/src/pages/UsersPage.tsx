@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { PageHeader } from '@/components/page-header'
 import {
   Users, Search, Check, AlertTriangle, Shield, ShieldOff, Key, Copy, CheckCheck,
@@ -23,6 +24,7 @@ interface UserData {
   tokens_used_today: number
   tokens_used_month: number
   disabled: number
+  use_own_keys: number
   created_at: string
 }
 
@@ -133,6 +135,14 @@ export default function UsersPage({ embedded = false }: { embedded?: boolean }) 
     await apiFetch(`/api/admin/users/${userId}`, {
       method: 'PATCH',
       body: JSON.stringify({ disabled: current ? 0 : 1 }),
+    })
+    refetchUsers()
+  }
+
+  async function toggleOwnKeys(userId: number, enabled: boolean) {
+    await apiFetch(`/api/admin/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ use_own_keys: enabled ? 1 : 0 }),
     })
     refetchUsers()
   }
@@ -450,10 +460,31 @@ export default function UsersPage({ embedded = false }: { embedded?: boolean }) 
                         ) : u.status === 'approved' && (
                           <span className="text-[11px] text-green-600">Active</span>
                         )}
+                        {u.status === 'approved' && (
+                          <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                            u.use_own_keys
+                              ? 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                              : 'bg-muted text-muted-foreground'
+                          }`}>
+                            {u.use_own_keys ? 'Own keys' : 'Admin pool'}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
-                  <div className="flex gap-2 flex-wrap justify-end">
+                  <div className="flex gap-2 flex-wrap justify-end items-center">
+                    {u.status === 'approved' && (
+                      <label className="flex items-center gap-2 text-xs text-muted-foreground px-2 py-1 rounded-lg border bg-background">
+                        <span className="whitespace-nowrap" title="ON = user's own provider keys only. OFF = shared admin pool keys.">
+                          Own keys
+                        </span>
+                        <Switch
+                          size="sm"
+                          checked={!!u.use_own_keys}
+                          onCheckedChange={(c) => toggleOwnKeys(u.id, !!c)}
+                        />
+                      </label>
+                    )}
                     {u.status === 'pending' && (
                       <>
                         <Button size="sm" className="bg-green-600 hover:bg-green-700" disabled={busy} onClick={() => openApproveWizard(u)}>
@@ -670,9 +701,10 @@ export default function UsersPage({ embedded = false }: { embedded?: boolean }) 
                   </div>
                 )}
 
-                <div className="flex items-center gap-3 text-xs text-muted-foreground mt-3">
+                <div className="flex items-center gap-3 text-xs text-muted-foreground mt-3 flex-wrap">
                   <span>RPM: {u.rpm_limit < 0 ? '∞' : u.rpm_limit}</span>
                   <span>RPD: {u.rpd_limit < 0 ? '∞' : u.rpd_limit}</span>
+                  <span>Keys: {u.use_own_keys ? 'Own only' : 'Admin pool'}</span>
                   <span className="ml-auto">Created: {u.created_at?.slice(0, 10)}</span>
                 </div>
               </div>
@@ -718,7 +750,8 @@ export default function UsersPage({ embedded = false }: { embedded?: boolean }) 
             <h3 className="text-base font-semibold mb-1">Setup & Approve User</h3>
             <p className="text-xs text-muted-foreground mb-4">
               Collect free API keys using <strong className="text-foreground">{approveUser.email}</strong>
-              {approveUser.name ? ` (${approveUser.name})` : ''}, assign them below, set limits, then approve.
+              {approveUser.name ? ` (${approveUser.name})` : ''}, optionally assign private keys (for Own keys mode),
+              set limits, then approve. Default mode is Admin pool — flip Own keys after approval if needed.
             </p>
 
             <div className="rounded-2xl border bg-muted/30 p-3 mb-4 space-y-2">

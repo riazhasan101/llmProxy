@@ -5,6 +5,7 @@ import { getDb } from '../db/index.js';
 import { validateSession } from '../services/auth.js';
 import { resolveProvider } from '../providers/index.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
+import { userKeysClause, userKeysParams } from '../lib/key-access.js';
 
 export const userRouter = Router();
 
@@ -22,7 +23,7 @@ userRouter.get('/me', (req: Request, res: Response) => {
   const db = getDb();
   const userData = db.prepare(`
     SELECT id, email, name, mobile, role, status, rpm_limit, rpd_limit, monthly_token_budget,
-           tokens_used_today, tokens_used_month, disabled,
+           tokens_used_today, tokens_used_month, disabled, use_own_keys,
            last_reset_date, last_month_reset, created_at
     FROM users WHERE id = ?
   `).get(user.userId) as Record<string, unknown> | undefined;
@@ -158,8 +159,13 @@ userRouter.get('/models', (req: Request, res: Response) => {
 
   const db = getDb();
 
-  const me = db.prepare('SELECT role FROM users WHERE id = ?').get(user.userId) as { role: string } | undefined;
+  const me = db.prepare('SELECT role, use_own_keys FROM users WHERE id = ?').get(user.userId) as
+    | { role: string; use_own_keys: number }
+    | undefined;
   const isAdmin = me?.role === 'admin';
+  const useOwn = (me?.use_own_keys ?? 0) === 1;
+  const keyClause = userKeysClause(useOwn);
+  const keyParams = userKeysParams(useOwn, user.userId);
 
   const models = isAdmin
     ? db.prepare(`
@@ -175,15 +181,15 @@ userRouter.get('/models', (req: Request, res: Response) => {
           AND (
             m.platform IN (
               SELECT DISTINCT platform FROM api_keys
-              WHERE (user_id = ? OR is_pool = 1) AND enabled = 1 AND paused = 0
+              WHERE ${keyClause} AND enabled = 1 AND paused = 0
             )
             OR m.key_id IN (
               SELECT id FROM api_keys
-              WHERE (user_id = ? OR is_pool = 1) AND enabled = 1 AND paused = 0
+              WHERE ${keyClause} AND enabled = 1 AND paused = 0
             )
           )
         ORDER BY m.display_name
-      `).all(user.userId, user.userId);
+      `).all(...keyParams, ...keyParams);
 
   res.json({ models });
 });
@@ -247,7 +253,11 @@ userRouter.get('/pool-status', (req: Request, res: Response) => {
   const user = getCurrentUser(req);
   if (!user) return res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
 
-  const platforms = getDb().prepare(`
+  const db = getDb();
+  const me = db.prepare('SELECT use_own_keys FROM users WHERE id = ?').get(user.userId) as
+    | { use_own_keys: number }
+    | undefined;
+  const platforms = db.prepare(`
     SELECT DISTINCT platform FROM api_keys
     WHERE is_pool = 1 AND enabled = 1 AND paused = 0
     ORDER BY platform
@@ -256,6 +266,7 @@ userRouter.get('/pool-status', (req: Request, res: Response) => {
   res.json({
     poolEnabled: platforms.length > 0,
     platforms: platforms.map(p => p.platform),
+    useOwnKeys: (me?.use_own_keys ?? 0) === 1,
   });
 });
 
@@ -266,6 +277,17 @@ userRouter.post('/provider-keys', (req: Request, res: Response) => {
   const gate = assertApprovedUser(user.userId);
   if (!gate.ok) return res.status(gate.status).json({ error: { message: gate.message, type: gate.type } });
 
+  const mode = getDb().prepare('SELECT use_own_keys FROM users WHERE id = ?').get(user.userId) as
+    | { use_own_keys: number }
+    | undefined;
+  if ((mode?.use_own_keys ?? 0) !== 1) {
+    return res.status(403).json({
+      error: {
+        message: 'Own provider keys are disabled for your account. You are using shared admin keys. Ask an administrator to enable Own keys.',
+        type: 'own_keys_disabled',
+      },
+    });
+  }
   const schema = z.object({
     platform: z.enum(BYOK_PLATFORMS),
     key: z.string().optional(),

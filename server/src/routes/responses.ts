@@ -13,7 +13,7 @@ import { recordRequest, recordTokens, setCooldown, getCooldownDurationForLimit, 
 import { contentToString } from '../lib/content.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
-import { authenticateProxyRequest, checkUserBudget } from '../lib/proxy-auth.js';
+import { authenticateProxyRequest, checkUserLimits } from '../lib/proxy-auth.js';
 import {
   isRetryableError,
   isPaymentRequiredError,
@@ -272,7 +272,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
     return;
   }
 
-  const budgetErr = checkUserBudget(auth.user);
+  const budgetErr = checkUserLimits(auth.user);
   if (budgetErr) {
     res.status(429).json({ error: { message: budgetErr, type: 'rate_limit_error' } });
     return;

@@ -311,18 +311,18 @@ const ChatPage: FC = () => {
   const textareaStyle: CSSProperties = { height: 'auto', overflow: 'hidden' }
 
   return (
-    <div className="flex min-h-[calc(100vh-1rem)]">
-      <div className={`flex flex-col border-r bg-background transition-all duration-200 ${sidebarOpen ? 'w-[260px]' : 'w-0'} overflow-hidden`}>
+    <div className="flex h-dvh max-h-dvh overflow-hidden">
+      <div className={`flex h-full min-h-0 flex-col border-r bg-background transition-all duration-200 ${sidebarOpen ? 'w-[260px]' : 'w-0'} overflow-hidden`}>
         {sidebarOpen && (
           <>
-            <div className="p-3">
+            <div className="shrink-0 p-3">
               <Button variant="outline" className="w-full justify-start gap-2" onClick={startNewChat}>
                 <Plus className="size-4" />
                 New chat
               </Button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-2">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2">
               {sessions.length === 0 ? (
                 <p className="text-xs text-muted-foreground px-2 py-4 text-center">No conversations yet</p>
               ) : (
@@ -349,7 +349,7 @@ const ChatPage: FC = () => {
               )}
             </div>
 
-            <div className="border-t p-2 space-y-1">
+            <div className="shrink-0 border-t p-2 space-y-1">
               <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground truncate">
                 <User className="size-3.5 flex-shrink-0" />
                 <span className="truncate">{userInfo?.user?.email ?? 'Loading...'}</span>
@@ -367,8 +367,8 @@ const ChatPage: FC = () => {
         )}
       </div>
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <div className="flex items-center gap-3 px-4 h-14 border-b">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
           <Button variant="ghost" size="icon" onClick={() => setSidebarOpen((o: boolean) => !o)} aria-label={sidebarOpen ? 'Close sidebar' : 'Open sidebar'}>
             {sidebarOpen ? <ChevronLeft className="size-5" /> : <Menu className="size-5" />}
           </Button>
@@ -395,10 +395,10 @@ const ChatPage: FC = () => {
           </span>
         </div>
 
-        <div className="flex-1 overflow-y-auto">
-          <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto max-w-3xl space-y-6 px-4 py-6">
             {messages.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-[60vh] text-center">
+              <div className="flex min-h-full flex-col items-center justify-center py-24 text-center">
                 <div className="space-y-3 max-w-sm">
                   <p className="text-2xl font-semibold tracking-tight">How can I help you today?</p>
                   <p className="text-sm text-muted-foreground">Send a message to start a conversation.</p>
@@ -444,9 +444,9 @@ const ChatPage: FC = () => {
           </div>
         </div>
 
-        <div className="border-t bg-background/50 px-4 py-4">
-          <div className="max-w-3xl mx-auto">
-            <div className="flex gap-2 items-end bg-background border rounded-2xl px-4 py-3 shadow-sm">
+        <div className="shrink-0 border-t bg-background/80 px-4 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/70">
+          <div className="mx-auto max-w-3xl">
+            <div className="flex items-end gap-2 rounded-2xl border bg-background px-4 py-3 shadow-sm">
               <textarea
                 ref={inputRef}
                 value={input}
@@ -454,19 +454,20 @@ const ChatPage: FC = () => {
                 onKeyDown={onKeyDown}
                 placeholder="Message…"
                 rows={1}
-                className="flex-1 resize-none bg-transparent text-sm focus:outline-none placeholder:text-muted-foreground min-h-[24px] max-h-[160px]"
+                className="min-h-[24px] max-h-[160px] flex-1 resize-none overflow-y-auto bg-transparent text-sm focus:outline-none placeholder:text-muted-foreground"
                 style={textareaStyle}
                 onInput={(e) => {
                   const el = e.target as HTMLTextAreaElement
                   el.style.height = 'auto'
                   el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+                  el.style.overflow = el.scrollHeight > 160 ? 'auto' : 'hidden'
                 }}
               />
               <Button onClick={send} disabled={loading || !input.trim()} size="sm" className="rounded-xl">
                 {loading ? '...' : 'Send'}
               </Button>
             </div>
-            <p className="text-[11px] text-muted-foreground text-center mt-2">Private to your account. Open Settings for API access, models, and analytics.</p>
+            <p className="mt-2 text-center text-[11px] text-muted-foreground">Private to your account. Open Settings for API access, models, and analytics.</p>
           </div>
         </div>
       </div>

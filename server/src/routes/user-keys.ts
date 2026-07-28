@@ -6,6 +6,7 @@ import { resolveProvider } from '../providers/index.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
 import { validateSession } from '../services/auth.js';
 import { requireAdmin } from '../middleware/requireAdmin.js';
+import { userKeysClause, userKeysParams } from '../lib/key-access.js';
 
 export const userKeysRouter = Router();
 
@@ -31,7 +32,7 @@ userKeysRouter.get('/users', (req: Request, res: Response) => {
   const db = getDb();
   const users = db.prepare(`
     SELECT id, email, name, mobile, role, status, rpm_limit, rpd_limit, monthly_token_budget,
-           tokens_used_today, tokens_used_month, disabled,
+           tokens_used_today, tokens_used_month, disabled, use_own_keys,
            last_reset_date, last_month_reset, created_at
     FROM users
     WHERE role != 'admin'
@@ -202,6 +203,13 @@ userKeysRouter.get('/user/:userId/models', (req: Request, res: Response) => {
   }
 
   const db = getDb();
+  const mode = db.prepare('SELECT use_own_keys FROM users WHERE id = ?').get(userId) as
+    | { use_own_keys: number }
+    | undefined;
+  const useOwn = (mode?.use_own_keys ?? 0) === 1;
+  const keyClause = userKeysClause(useOwn);
+  const keyParams = userKeysParams(useOwn, userId);
+
   const models = db.prepare(`
     SELECT DISTINCT m.platform, m.model_id, m.display_name, m.size_label
     FROM models m
@@ -209,15 +217,15 @@ userKeysRouter.get('/user/:userId/models', (req: Request, res: Response) => {
       AND (
         m.platform IN (
           SELECT DISTINCT platform FROM api_keys
-          WHERE (user_id = ? OR is_pool = 1) AND enabled = 1 AND paused = 0
+          WHERE ${keyClause} AND enabled = 1 AND paused = 0
         )
         OR m.key_id IN (
           SELECT id FROM api_keys
-          WHERE (user_id = ? OR is_pool = 1) AND enabled = 1 AND paused = 0
+          WHERE ${keyClause} AND enabled = 1 AND paused = 0
         )
       )
     ORDER BY m.display_name
-  `).all(userId, userId) as { platform: string; model_id: string; display_name: string; size_label: string }[];
+  `).all(...keyParams, ...keyParams) as { platform: string; model_id: string; display_name: string; size_label: string }[];
 
   res.json({ models });
 });
@@ -232,14 +240,19 @@ userKeysRouter.patch('/users/:id', (req: Request, res: Response) => {
     return;
   }
 
-  const allowedFields = ['disabled', 'rpm_limit', 'rpd_limit', 'monthly_token_budget'];
+  const allowedFields = ['disabled', 'rpm_limit', 'rpd_limit', 'monthly_token_budget', 'use_own_keys'];
   const updates: string[] = [];
   const values: any[] = [];
 
   for (const [key, value] of Object.entries(req.body)) {
     if (allowedFields.includes(key)) {
-      updates.push(`${key} = ?`);
-      values.push(value);
+      if (key === 'use_own_keys') {
+        updates.push(`${key} = ?`);
+        values.push(value ? 1 : 0);
+      } else {
+        updates.push(`${key} = ?`);
+        values.push(value);
+      }
     }
   }
 
@@ -253,7 +266,7 @@ userKeysRouter.patch('/users/:id', (req: Request, res: Response) => {
   db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values);
 
   const updated = db.prepare(`
-    SELECT id, email, name, mobile, role, disabled, rpm_limit, rpd_limit, monthly_token_budget, status
+    SELECT id, email, name, mobile, role, disabled, rpm_limit, rpd_limit, monthly_token_budget, use_own_keys, status
     FROM users WHERE id = ?
   `).get(id);
 

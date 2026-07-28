@@ -12,7 +12,8 @@ import { contentToString, messageHasImage, normalizeOutboundContent } from '../l
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
-import { authenticateProxyRequest, checkUserBudget, incrementUserTokenUsage } from '../lib/proxy-auth.js';
+import { authenticateProxyRequest, checkUserLimits, incrementUserTokenUsage } from '../lib/proxy-auth.js';
+import { userKeysClause, userKeysParams } from '../lib/key-access.js';
 
 export const proxyRouter = Router();
 
@@ -130,6 +131,9 @@ proxyRouter.get('/models', (req: Request, res: Response) => {
   }
 
   const db = getDb();
+  const useOwn = auth.user ? auth.user.use_own_keys === 1 : false;
+  const keyClause = userKeysClause(useOwn);
+  const keyParams = auth.scopeUserId != null ? userKeysParams(useOwn, auth.scopeUserId) : [];
   const models = auth.scopeUserId != null
     ? db.prepare(`
         SELECT platform, model_id, display_name, context_window
@@ -144,17 +148,17 @@ proxyRouter.get('/models', (req: Request, res: Response) => {
             AND (
               m.platform IN (
                 SELECT DISTINCT platform FROM api_keys
-                WHERE (user_id = ? OR is_pool = 1) AND enabled = 1 AND paused = 0
+                WHERE ${keyClause} AND enabled = 1 AND paused = 0
               )
               OR m.key_id IN (
                 SELECT id FROM api_keys
-                WHERE (user_id = ? OR is_pool = 1) AND enabled = 1 AND paused = 0
+                WHERE ${keyClause} AND enabled = 1 AND paused = 0
               )
             )
         )
         WHERE rn = 1
         ORDER BY intelligence_rank ASC, id ASC
-      `).all(auth.scopeUserId, auth.scopeUserId) as ModelListRow[]
+      `).all(...keyParams, ...keyParams) as ModelListRow[]
     : db.prepare(`
         SELECT platform, model_id, display_name, context_window
         FROM (
@@ -454,7 +458,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     return;
   }
 
-  const budgetErr = checkUserBudget(auth.user);
+  const budgetErr = checkUserLimits(auth.user);
   if (budgetErr) {
     res.status(429).json({ error: { message: budgetErr, type: 'rate_limit_error' } });
     return;

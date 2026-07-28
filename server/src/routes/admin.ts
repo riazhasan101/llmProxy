@@ -50,7 +50,7 @@ adminRouter.get('/users', (req: Request, res: Response) => {
   const db = getDb();
   const users = db.prepare(`
     SELECT id, email, name, mobile, role, status, rpm_limit, rpd_limit, monthly_token_budget,
-           tokens_used_today, tokens_used_month, disabled,
+           tokens_used_today, tokens_used_month, disabled, use_own_keys,
            last_reset_date, last_month_reset, created_at
     FROM users
     WHERE role != 'admin'
@@ -164,11 +164,16 @@ adminRouter.patch('/users/:id', (req: Request, res: Response) => {
   const updates: string[] = [];
   const values: any[] = [];
 
-  const allowedFields = ['role', 'rpm_limit', 'rpd_limit', 'monthly_token_budget', 'disabled', 'status', 'name', 'mobile'];
+  const allowedFields = ['role', 'rpm_limit', 'rpd_limit', 'monthly_token_budget', 'disabled', 'status', 'name', 'mobile', 'use_own_keys'];
   for (const [key, value] of Object.entries(req.body)) {
     if (allowedFields.includes(key)) {
-      updates.push(`${key} = ?`);
-      values.push(value);
+      if (key === 'use_own_keys') {
+        updates.push(`${key} = ?`);
+        values.push(value ? 1 : 0);
+      } else {
+        updates.push(`${key} = ?`);
+        values.push(value);
+      }
     }
   }
 
@@ -179,7 +184,7 @@ adminRouter.patch('/users/:id', (req: Request, res: Response) => {
 
   const updated = db.prepare(`
     SELECT id, email, name, mobile, role, rpm_limit, rpd_limit, monthly_token_budget,
-           tokens_used_today, tokens_used_month, disabled, status
+           tokens_used_today, tokens_used_month, disabled, status, use_own_keys
     FROM users WHERE id = ?
   `).get(id);
 
