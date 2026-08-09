@@ -66,6 +66,7 @@ export function initDb(dbPath?: string): Database.Database {
   migrateModelsV20KiloFree(db);
   migrateModelsV21PruneDead(db);
   migrateModelsV22Tools(db);
+  migrateModelsV23OpenRouterFree(db);
   // After all model migrations: add/refresh paid-equivalent pricing
   // (drives the realistic "Est. savings" analytics stat).
   applyModelPricing(db);
@@ -1440,6 +1441,13 @@ function migrateModelsV16Vision(db: Database.Database) {
       UPDATE models SET supports_vision = 1
       WHERE platform = 'github'
         AND (model_id LIKE '%gpt-4o%' OR model_id LIKE '%gpt-4.1%' OR model_id LIKE '%gpt-5%')
+    `).run();
+    // OpenRouter vision-language families whose ids do not match the general
+    // Gemini/Llama rules above.
+    db.prepare(`
+      UPDATE models SET supports_vision = 1
+      WHERE platform = 'openrouter'
+        AND LOWER(model_id) LIKE '%nemotron-nano-12b-v2-vl%'
     `).run();
   });
   apply();
