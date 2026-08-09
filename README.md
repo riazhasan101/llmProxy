@@ -86,13 +86,13 @@ Plus a **custom** provider — point at any OpenAI-compatible endpoint (llama.cp
 - **Health checks** — Periodic probes mark keys as `healthy`, `rate_limited`, `invalid`, or `error` so the router skips dead ones automatically.
 - **Admin dashboard** — React + Vite UI to manage keys, reorder the fallback chain, inspect analytics, and run prompts in a playground. Dark mode included.
 - **Analytics** — Per-request logging with latency, token counts, success rate, and per-provider breakdowns.
+- **Free image generation** — OpenAI-compatible `/v1/images/generations` routing across Pollinations and Cloudflare Workers AI, with model ordering and failover in the dashboard.
 - **Runs anywhere Node 20+ runs** — Windows, macOS, Linux servers, or a small ARM SBC (Raspberry Pi included). ~40 MB RSS at idle behind PM2 / systemd / whatever supervisor you prefer.
 
 ## Not yet supported
 
 The scope is deliberately narrow. If a feature isn't on this list and isn't below, assume it isn't there yet.
 
-- **Image generation** (`/v1/images/*`)
 - **Audio / speech** (`/v1/audio/*`)
 - **Legacy completions** (`/v1/completions`) — only the chat endpoint is implemented
 - **Moderation** (`/v1/moderations`)
@@ -344,6 +344,19 @@ curl http://localhost:3005/v1/embeddings \
 | `embeddinggemma-300m` | 768 | Cloudflare |
 
 The default family, per-provider toggles, and priorities live on the dashboard's **Models → Embeddings** page. Pick your family once and stick with it for a given vector store — that's the whole point of the family model.
+
+### Image generation
+
+`/v1/images/generations` accepts the OpenAI image-generation request shape. `model: "auto"` starts with the configured default and fails over through enabled Pollinations and Cloudflare Workers AI models. The response defaults to `b64_json`; `response_format: "url"` returns a data URL.
+
+```bash
+curl http://localhost:3005/v1/images/generations \
+  -H "Authorization: Bearer rizoticllm-your-unified-key" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"auto","prompt":"a quiet observatory above the clouds","size":"1024x1024","response_format":"b64_json"}'
+```
+
+Pollinations works anonymously on its community tier. Cloudflare image models reuse the existing `account_id:api_token` key and its recurring 10,000-neuron daily free allocation. Configure order, defaults, and enabled models under **Settings → Models → Images**.
 
 ## Screenshots
 

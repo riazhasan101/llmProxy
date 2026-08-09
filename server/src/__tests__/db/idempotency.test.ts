@@ -73,53 +73,35 @@ describe('Migration idempotency', () => {
     expect(dups).toEqual([]);
   });
 
-  it('V12: dead OR :free rows are absent and the four new rows are present', () => {
+  it('V23: OpenRouter catalog matches the live free chat roster', () => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);
     const db = initDb(':memory:');
 
-    const dead = db.prepare(`
-      SELECT model_id FROM models
-       WHERE platform = 'openrouter'
-         AND model_id IN ('inclusionai/ling-2.6-1t:free', 'tencent/hy3-preview:free')
-    `).all();
-    expect(dead).toEqual([]);
-
-    // V21 pruned these three after live probing returned 404 "no endpoints found".
-    const pruned = db.prepare(`
-      SELECT model_id FROM models
-       WHERE platform = 'openrouter'
-         AND model_id IN (
-           'arcee-ai/trinity-large-thinking:free',
-           'minimax/minimax-m2.5:free',
-           'baidu/cobuddy:free'
-         )
-    `).all();
-    expect(pruned).toEqual([]);
-
     const live = db.prepare(`
-      SELECT model_id FROM models
-       WHERE platform = 'openrouter'
-         AND model_id IN (
-           'openrouter/owl-alpha',
-           'nousresearch/hermes-3-llama-3.1-405b:free'
-         )
-       ORDER BY model_id
+      SELECT model_id FROM models WHERE platform = 'openrouter' ORDER BY model_id
     `).all() as { model_id: string }[];
     expect(live.map(r => r.model_id)).toEqual([
-      'nousresearch/hermes-3-llama-3.1-405b:free',
-      'openrouter/owl-alpha',
+      'cohere/north-mini-code:free',
+      'google/gemma-4-26b-a4b-it:free',
+      'google/gemma-4-31b-it:free',
+      'inclusionai/ling-3.0-tiny:free',
+      'nvidia/nemotron-3-nano-30b-a3b:free',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      'nvidia/nemotron-3-super-120b-a12b:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'nvidia/nemotron-nano-12b-v2-vl:free',
+      'nvidia/nemotron-nano-9b-v2:free',
+      'openai/gpt-oss-20b:free',
+      'openrouter/free',
+      'poolside/laguna-s-2.1:free',
+      'poolside/laguna-xs-2.1:free',
     ]);
 
-    const widened = db.prepare(`
-      SELECT model_id, context_window FROM models
-       WHERE platform = 'openrouter'
-         AND model_id IN ('nvidia/nemotron-3-super-120b-a12b:free', 'qwen/qwen3-coder:free')
-       ORDER BY model_id
-    `).all() as { model_id: string; context_window: number }[];
-    expect(widened).toEqual([
-      { model_id: 'nvidia/nemotron-3-super-120b-a12b:free', context_window: 1000000 },
-      { model_id: 'qwen/qwen3-coder:free', context_window: 1048576 },
-    ]);
+    const vision = db.prepare(`
+      SELECT supports_vision FROM models
+       WHERE platform = 'openrouter' AND model_id = 'nvidia/nemotron-nano-12b-v2-vl:free'
+    `).get() as { supports_vision: number };
+    expect(vision.supports_vision).toBe(1);
   });
 
   it('V13: cross-provider catalog refresh applies cleanly', () => {

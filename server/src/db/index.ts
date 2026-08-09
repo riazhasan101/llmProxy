@@ -66,6 +66,7 @@ export function initDb(dbPath?: string): Database.Database {
   migrateModelsV20KiloFree(db);
   migrateModelsV21PruneDead(db);
   migrateModelsV22Tools(db);
+  migrateModelsV23OpenRouterFree(db);
   // After all model migrations: add/refresh paid-equivalent pricing
   // (drives the realistic "Est. savings" analytics stat).
   applyModelPricing(db);
@@ -78,6 +79,7 @@ export function initDb(dbPath?: string): Database.Database {
   ensureUseOwnKeys(db);
   migrateUserPersonalToken(db);
   migrateEmbeddingsV1(db);
+  migrateImagesV1(db);
   ensureUnifiedKey(db);
 
   console.log(`Database initialized at ${resolvedPath}`);
@@ -1440,6 +1442,13 @@ function migrateModelsV16Vision(db: Database.Database) {
       WHERE platform = 'github'
         AND (model_id LIKE '%gpt-4o%' OR model_id LIKE '%gpt-4.1%' OR model_id LIKE '%gpt-5%')
     `).run();
+    // OpenRouter vision-language families whose ids do not match the general
+    // Gemini/Llama rules above.
+    db.prepare(`
+      UPDATE models SET supports_vision = 1
+      WHERE platform = 'openrouter'
+        AND LOWER(model_id) LIKE '%nemotron-nano-12b-v2-vl%'
+    `).run();
   });
   apply();
 }
@@ -1759,6 +1768,114 @@ function migrateModelsV22Tools(db: Database.Database) {
         OR LOWER(model_id) LIKE '%gpt-5%'
         OR LOWER(model_id) LIKE '%nemotron-3-super%' -- benchmarked #8 with real tool calls; nano stays excluded
       )
+    `).run();
+  });
+  apply();
+}
+
+/**
+ * V23 (August 2026): synchronize OpenRouter with its live zero-price catalog.
+ * The free roster changes frequently, so older migrations remain as history
+ * while this final migration removes routes no longer returned by /v1/models.
+ * Audio previews and the content-safety classifier are intentionally excluded
+ * from the chat catalog.
+ */
+function migrateModelsV23OpenRouterFree(db: Database.Database) {
+  const liveChatIds = [
+    'cohere/north-mini-code:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'google/gemma-4-31b-it:free',
+    'inclusionai/ling-3.0-tiny:free',
+    'nvidia/nemotron-3-nano-30b-a3b:free',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'nvidia/nemotron-3-super-120b-a12b:free',
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    'nvidia/nemotron-nano-12b-v2-vl:free',
+    'nvidia/nemotron-nano-9b-v2:free',
+    'openai/gpt-oss-20b:free',
+    'openrouter/free',
+    'poolside/laguna-s-2.1:free',
+    'poolside/laguna-xs-2.1:free',
+  ] as const;
+
+  const additions: Array<[string, string, number, number, string, number | null]> = [
+    ['nvidia/nemotron-3-ultra-550b-a55b:free', 'Nemotron 3 Ultra 550B (free)', 2, 8, 'Frontier', 1_000_000],
+    ['inclusionai/ling-3.0-tiny:free', 'Ling 3.0 Tiny (free)', 18, 10, 'Medium', 262_144],
+    ['poolside/laguna-s-2.1:free', 'Poolside Laguna S 2.1 (free)', 12, 9, 'Large', 262_144],
+    ['poolside/laguna-xs-2.1:free', 'Poolside Laguna XS 2.1 (free)', 16, 10, 'Medium', 262_144],
+    ['cohere/north-mini-code:free', 'Cohere North Mini Code (free)', 11, 9, 'Large', 256_000],
+    ['nvidia/nemotron-nano-12b-v2-vl:free', 'Nemotron Nano 12B VL (free)', 23, 9, 'Medium', 128_000],
+    ['openrouter/free', 'OpenRouter Free Router', 15, 8, 'Large', 200_000],
+  ];
+
+  const apply = db.transaction(() => {
+    const placeholders = liveChatIds.map(() => '?').join(', ');
+    const stale = db.prepare(`
+      SELECT id FROM models
+      WHERE platform = 'openrouter' AND model_id NOT IN (${placeholders})
+    `).all(...liveChatIds) as { id: number }[];
+    const delFallback = db.prepare('DELETE FROM fallback_config WHERE model_db_id = ?');
+    const delModel = db.prepare('DELETE FROM models WHERE id = ?');
+    for (const row of stale) {
+      delFallback.run(row.id);
+      delModel.run(row.id);
+    }
+
+    const insert = db.prepare(`
+      INSERT OR IGNORE INTO models
+        (platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
+         rpm_limit, rpd_limit, tpm_limit, tpd_limit, monthly_token_budget, context_window)
+      VALUES ('openrouter', ?, ?, ?, ?, ?, 20, 200, NULL, NULL, '~6M', ?)
+    `);
+    for (const model of additions) insert.run(...model);
+
+    // V16 runs before this catalog migration on upgrades, so flag the newly
+    // inserted VL model here as well as in V16's durable family rule.
+    db.prepare(`
+      UPDATE models SET supports_vision = 1
+      WHERE platform = 'openrouter'
+        AND LOWER(model_id) LIKE '%nemotron-nano-12b-v2-vl%'
+    `).run();
+    backfillFallback(db);
+  });
+  apply();
+}
+
+// Images V1 (August 2026): text-to-image catalog. Unlike embeddings, image
+// models may fail over across families because generated pixels do not need to
+// remain compatible with a previously persisted vector space.
+function migrateImagesV1(db: Database.Database) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS image_models (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      platform TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      quota_label TEXT NOT NULL DEFAULT '',
+      UNIQUE(platform, model_id)
+    );
+  `);
+
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO image_models
+      (platform, model_id, display_name, priority, enabled, quota_label)
+    VALUES (?, ?, ?, ?, 1, ?)
+  `);
+  const models: Array<[string, string, string, number, string]> = [
+    ['pollinations', 'flux', 'FLUX (Pollinations)', 1, 'anonymous community tier'],
+    ['pollinations', 'zimage', 'Z-Image (Pollinations)', 2, 'anonymous community tier'],
+    ['pollinations', 'dreamshaper', 'DreamShaper (Pollinations)', 3, 'anonymous community tier'],
+    ['cloudflare', '@cf/black-forest-labs/flux-1-schnell', 'FLUX.1 Schnell', 4, '10,000 neurons/day shared'],
+    ['cloudflare', '@cf/black-forest-labs/flux-2-klein-4b', 'FLUX.2 Klein 4B', 5, '10,000 neurons/day shared'],
+    ['cloudflare', '@cf/stabilityai/stable-diffusion-xl-base-1.0', 'Stable Diffusion XL', 6, '10,000 neurons/day shared'],
+  ];
+  const apply = db.transaction(() => {
+    for (const model of models) insert.run(...model);
+    db.prepare(`
+      INSERT OR IGNORE INTO settings (key, value)
+      VALUES ('images_default_model', 'flux')
     `).run();
   });
   apply();
