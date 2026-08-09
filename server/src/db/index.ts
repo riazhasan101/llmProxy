@@ -79,6 +79,7 @@ export function initDb(dbPath?: string): Database.Database {
   ensureUseOwnKeys(db);
   migrateUserPersonalToken(db);
   migrateEmbeddingsV1(db);
+  migrateImagesV1(db);
   ensureUnifiedKey(db);
 
   console.log(`Database initialized at ${resolvedPath}`);
@@ -1836,6 +1837,46 @@ function migrateModelsV23OpenRouterFree(db: Database.Database) {
         AND LOWER(model_id) LIKE '%nemotron-nano-12b-v2-vl%'
     `).run();
     backfillFallback(db);
+  });
+  apply();
+}
+
+// Images V1 (August 2026): text-to-image catalog. Unlike embeddings, image
+// models may fail over across families because generated pixels do not need to
+// remain compatible with a previously persisted vector space.
+function migrateImagesV1(db: Database.Database) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS image_models (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      platform TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      quota_label TEXT NOT NULL DEFAULT '',
+      UNIQUE(platform, model_id)
+    );
+  `);
+
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO image_models
+      (platform, model_id, display_name, priority, enabled, quota_label)
+    VALUES (?, ?, ?, ?, 1, ?)
+  `);
+  const models: Array<[string, string, string, number, string]> = [
+    ['pollinations', 'flux', 'FLUX (Pollinations)', 1, 'anonymous community tier'],
+    ['pollinations', 'zimage', 'Z-Image (Pollinations)', 2, 'anonymous community tier'],
+    ['pollinations', 'dreamshaper', 'DreamShaper (Pollinations)', 3, 'anonymous community tier'],
+    ['cloudflare', '@cf/black-forest-labs/flux-1-schnell', 'FLUX.1 Schnell', 4, '10,000 neurons/day shared'],
+    ['cloudflare', '@cf/black-forest-labs/flux-2-klein-4b', 'FLUX.2 Klein 4B', 5, '10,000 neurons/day shared'],
+    ['cloudflare', '@cf/stabilityai/stable-diffusion-xl-base-1.0', 'Stable Diffusion XL', 6, '10,000 neurons/day shared'],
+  ];
+  const apply = db.transaction(() => {
+    for (const model of models) insert.run(...model);
+    db.prepare(`
+      INSERT OR IGNORE INTO settings (key, value)
+      VALUES ('images_default_model', 'flux')
+    `).run();
   });
   apply();
 }

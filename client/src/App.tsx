@@ -56,6 +56,7 @@ function App() {
               <Route path="/models" element={<RedirectToSettingsTab tab="models" />} />
               <Route path="/models/chat" element={<RedirectToSettingsTab tab="models" />} />
               <Route path="/models/embeddings" element={<RedirectToSettingsTab tab="models" sub="embeddings" />} />
+              <Route path="/models/images" element={<RedirectToSettingsTab tab="models" sub="images" />} />
               <Route path="/models/*" element={<RedirectToSettingsTab tab="models" />} />
               <Route path="/playground" element={<Navigate to="/chat" replace />} />
               <Route path="/test" element={<Navigate to="/chat" replace />} />

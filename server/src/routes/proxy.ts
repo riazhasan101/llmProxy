@@ -7,6 +7,7 @@ import { routeRequest, recordRateLimitHit, recordSuccess, hasEnabledVisionModel,
 import { recordRequest, recordTokens, setCooldown, getCooldownDurationForLimit, PAYMENT_REQUIRED_COOLDOWN_MS } from '../services/ratelimit.js';
 import { pruneRequestAnalytics } from '../services/request-retention.js';
 import { runEmbeddings, EmbeddingsError } from '../services/embeddings.js';
+import { runImageGeneration, ImagesError } from '../services/images.js';
 import { getDb } from '../db/index.js';
 import { contentToString, messageHasImage, normalizeOutboundContent } from '../lib/content.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
@@ -438,6 +439,68 @@ proxyRouter.post('/embeddings', async (req: Request, res: Response) => {
     const status = err instanceof EmbeddingsError ? err.status : 502;
     const type = status === 400 ? 'invalid_request_error' : status === 429 ? 'rate_limit_error' : 'server_error';
     res.status(status).json({ error: { message: `embedding error: ${err?.message ?? 'unknown'}`, type } });
+  }
+});
+
+const ImageGenerationBody = z.object({
+  prompt: z.string().trim().min(1).max(10_000),
+  model: z.string().optional(),
+  n: z.number().int().min(1).max(1).optional(),
+  size: z.enum(['512x512', '1024x1024']).default('1024x1024'),
+  response_format: z.enum(['b64_json', 'url']).default('b64_json'),
+  seed: z.number().int().optional(),
+});
+
+proxyRouter.post('/images/generations', async (req: Request, res: Response) => {
+  let auth;
+  try {
+    auth = authenticateProxyRequest(req);
+  } catch (err: any) {
+    res.status(err.status ?? 403).json({ error: { message: err.message, type: err.type ?? 'permission_error' } });
+    return;
+  }
+  if (!auth) {
+    res.status(401).json({ error: { message: 'Invalid API key', type: 'authentication_error' } });
+    return;
+  }
+
+  const budgetErr = checkUserLimits(auth.user);
+  if (budgetErr) {
+    res.status(429).json({ error: { message: budgetErr, type: 'rate_limit_error' } });
+    return;
+  }
+
+  const parsed = ImageGenerationBody.safeParse(req.body);
+  if (!parsed.success) {
+    const detail = parsed.error.errors.map(issue => `${issue.path.join('.') || 'body'}: ${issue.message}`).join(', ');
+    res.status(400).json({ error: { message: `Invalid image request: ${detail}`, type: 'invalid_request_error' } });
+    return;
+  }
+
+  const [width, height] = parsed.data.size.split('x').map(Number);
+  try {
+    const result = await runImageGeneration(parsed.data.model, parsed.data.prompt, {
+      width,
+      height,
+      seed: parsed.data.seed,
+    });
+    res.setHeader('X-Routed-Via', `${result.platform}/${result.modelId}`);
+    res.json({
+      created: result.created,
+      data: parsed.data.response_format === 'url'
+        ? [{ url: `data:${result.mimeType};base64,${result.base64}` }]
+        : [{ b64_json: result.base64 }],
+      provider: result.platform,
+      model: result.modelId,
+    });
+  } catch (err: unknown) {
+    const error = err instanceof ImagesError ? err : new ImagesError('unknown image generation error', 502);
+    const type = error.status === 400
+      ? 'invalid_request_error'
+      : error.status === 429
+        ? 'rate_limit_error'
+        : 'server_error';
+    res.status(error.status).json({ error: { message: `image generation error: ${error.message}`, type } });
   }
 });
 
