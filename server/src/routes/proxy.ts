@@ -25,7 +25,7 @@ export const proxyRouter = Router();
 const AUTO_MODEL_ID = 'auto';
 
 function isAutoModel(modelId: string | undefined): boolean {
-  return modelId === AUTO_MODEL_ID;
+  return (modelId?.trim() || '') === AUTO_MODEL_ID;
 }
 
 // Constant-time string comparison for the unified API key. Plain `===` leaks
@@ -550,7 +550,8 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     return;
   }
 
-  const { model: requestedModel, temperature, top_p, stream } = parsed.data;
+  const { model: rawModel, temperature, top_p, stream } = parsed.data;
+  const requestedModel = rawModel?.trim() || undefined;
   // Agent-tolerant knob normalization (#200): max_tokens <= 0 means "no
   // limit" in several clients → unset; tool_choice 'any' is OpenAI's
   // 'required'; tool definitions get their 'function' type re-defaulted.
