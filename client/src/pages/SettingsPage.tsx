@@ -10,6 +10,7 @@ import KeysPage from '@/pages/KeysPage'
 import AnalyticsPage from '@/pages/AnalyticsPage'
 import FallbackPage from '@/pages/FallbackPage'
 import EmbeddingsPage from '@/pages/EmbeddingsPage'
+import ImagesPage from '@/pages/ImagesPage'
 import AccountPage from '@/pages/AccountPage'
 
 type Tab = 'dashboard' | 'keys' | 'models' | 'analytics'
@@ -39,7 +40,10 @@ export default function SettingsPage() {
         ? rawTab
         : 'dashboard'
 
-  const modelsSub = params.get('sub') === 'embeddings' ? 'embeddings' : 'chat'
+  const requestedModelsSub = params.get('sub')
+  const modelsSub = requestedModelsSub === 'embeddings' || requestedModelsSub === 'images'
+    ? requestedModelsSub
+    : 'chat'
 
   const activeTab: Tab = useMemo(() => {
     if (TABS.some(t => t.id === normalized)) return normalized as Tab
@@ -120,7 +124,11 @@ export default function SettingsPage() {
 
         {activeTab === 'models' && (
           isAdmin
-            ? (modelsSub === 'embeddings' ? <EmbeddingsPage embedded /> : <FallbackPage embedded />)
+            ? (modelsSub === 'embeddings'
+                ? <EmbeddingsPage embedded />
+                : modelsSub === 'images'
+                  ? <ImagesPage embedded />
+                  : <FallbackPage embedded />)
             : <AccountPage embedded section="models" />
         )}
 

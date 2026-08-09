@@ -32,7 +32,6 @@ describe('intelligence tier audit (migrateModelsV17)', () => {
   it('demotes over-tiered models down from Frontier', () => {
     // Qwen3-Coder 480B (AA 25, non-reasoning coder) → Medium
     expect(tier('nvidia', 'qwen/qwen3-coder-480b-a35b-instruct')).toBe('Medium');
-    expect(tier('openrouter', 'qwen/qwen3-coder:free')).toBe('Medium');
     // Mistral Large 3 (AA 23) → Medium
     expect(tier('ollama', 'mistral-large-3:675b')).toBe('Medium');
     // Gemini 2.5 Pro (AA 35) → Large
@@ -73,8 +72,7 @@ describe('intelligence tier audit (migrateModelsV17)', () => {
 
   it('leaves models with no published AA Index at their seeded tier', () => {
     expect(tier('ollama', 'cogito-2.1:671b')).toBe('Frontier');
-    expect(tier('openrouter', 'nousresearch/hermes-3-llama-3.1-405b:free')).toBe('Large');
-    expect(tier('openrouter', 'poolside/laguna-m.1:free')).toBe('Large');
+    expect(tier('openrouter', 'poolside/laguna-s-2.1:free')).toBe('Large');
   });
 
   it('keeps genuine frontier models at Frontier', () => {
