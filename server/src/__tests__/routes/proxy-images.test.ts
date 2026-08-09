@@ -1,7 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
-import { getUnifiedApiKey, initDb } from '../../db/index.js';
+import { getDb, getUnifiedApiKey, initDb } from '../../db/index.js';
+import { encrypt } from '../../lib/crypto.js';
 
 const realFetch = globalThis.fetch;
 let app: Express;
@@ -27,6 +28,11 @@ describe('POST /v1/images/generations', () => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);
     process.env.PROXY_RATE_LIMIT_RPM = '0';
     initDb(':memory:');
+    const key = encrypt('sk_test');
+    getDb().prepare(`
+      INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+      VALUES ('pollinations', 'test', ?, ?, ?, 'healthy', 1)
+    `).run(key.encrypted, key.iv, key.authTag);
     app = createApp();
   });
 

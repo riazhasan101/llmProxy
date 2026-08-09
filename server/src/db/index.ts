@@ -1873,6 +1873,13 @@ function migrateImagesV1(db: Database.Database) {
   ];
   const apply = db.transaction(() => {
     for (const model of models) insert.run(...model);
+    // Pollinations retired anonymous generation in 2026. Keep existing
+    // installations accurate even when these rows were seeded by Images V1.
+    db.prepare(`
+      UPDATE image_models
+      SET quota_label = 'free account API key required'
+      WHERE platform = 'pollinations'
+    `).run();
     db.prepare(`
       INSERT OR IGNORE INTO settings (key, value)
       VALUES ('images_default_model', 'flux')
