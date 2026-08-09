@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -88,7 +89,8 @@ export default function ImagesPage({ embedded = false }: { embedded?: boolean })
 
       <p className="mb-5 text-xs text-muted-foreground">
         <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono">POST /v1/images/generations</code>{' '}
-        accepts OpenAI-compatible requests. Use <code className="font-mono">model: "auto"</code> to try enabled models in order.
+        accepts OpenAI-compatible requests using the same existing unified or personal proxy token—there is no separate image token. Use <code className="font-mono">model: "auto"</code> to try enabled models in order.{' '}
+        <Link to="/images" className="underline underline-offset-2">Open Image Generator</Link>.
       </p>
 
       {isLoading ? (

@@ -483,6 +483,10 @@ proxyRouter.post('/images/generations', async (req: Request, res: Response) => {
       width,
       height,
       seed: parsed.data.seed,
+    }, {
+      billingUserId: auth.user?.userId ?? null,
+      scopeUserId: auth.scopeUserId,
+      useOwnKeys: auth.user?.use_own_keys === 1,
     });
     res.setHeader('X-Routed-Via', `${result.platform}/${result.modelId}`);
     res.json({

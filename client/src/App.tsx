@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthGate } from '@/components/auth-gate'
 import ChatPage from '@/pages/ChatPage'
 import SettingsPage from '@/pages/SettingsPage'
+import ImageGeneratorPage from '@/pages/ImageGeneratorPage'
 
 const queryClient = new QueryClient()
 
@@ -45,6 +46,7 @@ function App() {
             <Routes>
               <Route path="/" element={<ChatPage />} />
               <Route path="/chat" element={<ChatPage />} />
+              <Route path="/images" element={<ImageGeneratorPage />} />
               <Route path="/settings" element={<SettingsPage />} />
 
               {/* Everything else lives under Settings tabs */}

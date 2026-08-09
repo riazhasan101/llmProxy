@@ -1,11 +1,12 @@
 import React, { useState, useRef, useEffect, useCallback, type FC, type CSSProperties } from 'react'
-import { Menu, Plus, MessageSquare, Trash2, Settings, ChevronLeft, LogOut, User } from 'lucide-react'
+import { Menu, Plus, MessageSquare, Trash2, Settings, ChevronLeft, LogOut, User, Image as ImageIcon, Download } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Markdown } from '@/components/markdown'
 import { useNavigate } from 'react-router-dom'
+import { isImageGenerationIntent } from '@/lib/image-intent'
 
 interface ChatMeta {
   platform?: string
@@ -18,6 +19,11 @@ interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   meta?: ChatMeta
+  image?: {
+    dataUrl: string
+    prompt: string
+    created: number
+  }
 }
 
 interface ChatSession {
@@ -74,7 +80,13 @@ function loadSessions(userId: number | string | null | undefined): ChatSession[]
 
 function persistSessions(userId: number | string | null | undefined, sessions: ChatSession[]) {
   if (userId == null) return
-  localStorage.setItem(sessionStorageKey(userId), JSON.stringify(sessions))
+  // Base64 images can be several megabytes. Keep them in current React state,
+  // but never fill localStorage or replay them into a later text-model request.
+  const textOnly = sessions.map(session => ({
+    ...session,
+    messages: session.messages.map(({ image: _image, ...message }) => message),
+  }))
+  localStorage.setItem(sessionStorageKey(userId), JSON.stringify(textOnly))
 }
 
 const ChatPage: FC = () => {
@@ -87,6 +99,7 @@ const ChatPage: FC = () => {
   const [input, setInput] = useState<string>('')
   const [loading, setLoading] = useState<boolean>(false)
   const [selectedModel, setSelectedModel] = useState<string>('auto')
+  const [composerMode, setComposerMode] = useState<'text' | 'image'>('text')
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -240,6 +253,36 @@ const ChatPage: FC = () => {
     setTimeout(() => inputRef.current?.focus(), 0)
 
     try {
+      const generateImage = composerMode === 'image' || isImageGenerationIntent(text)
+      if (generateImage) {
+        const start = performance.now()
+        const response = await apiFetch<{
+          created: number
+          image: { base64: string; mimeType: string }
+          provider: string
+          model: string
+        }>('/api/images/generations', {
+          method: 'POST',
+          body: JSON.stringify({ prompt: text, model: 'auto', size: '1024x1024' }),
+        })
+        const assistant: ChatMessage = {
+          role: 'assistant',
+          content: `Generated image for: ${text}`,
+          image: {
+            dataUrl: `data:${response.image.mimeType};base64,${response.image.base64}`,
+            prompt: text,
+            created: response.created,
+          },
+          meta: {
+            platform: response.provider,
+            model: response.model,
+            latency: Math.round(performance.now() - start),
+          },
+        }
+        setMessages([...next, assistant])
+        return
+      }
+
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       const ak = chatApiKey
       if (ak) headers['Authorization'] = `Bearer ${ak}`
@@ -249,6 +292,8 @@ const ChatPage: FC = () => {
       }
 
       const body: Record<string, unknown> = {
+        // Deliberately only send text. Generated data URLs never enter LLM
+        // context on follow-up turns.
         messages: next.map((m: ChatMessage) => ({ role: m.role, content: m.content })),
       }
       if (selectedModel !== 'auto') body.model = selectedModel
@@ -358,6 +403,10 @@ const ChatPage: FC = () => {
                 <Settings className="size-4" />
                 Settings
               </Button>
+              <Button variant="ghost" className="w-full justify-start gap-2 text-sm" onClick={() => navigate('/images')}>
+                <ImageIcon className="size-4" />
+                Image Generator
+              </Button>
               <Button variant="ghost" className="w-full justify-start gap-2 text-sm text-destructive hover:text-destructive" onClick={() => { apiFetch('/api/auth/logout', { method: 'POST' }).then(() => window.location.reload()) }}>
                 <LogOut className="size-4" />
                 Sign out
@@ -414,6 +463,28 @@ const ChatPage: FC = () => {
                       }`}
                     >
                       {msg.role === 'assistant' ? <Markdown>{msg.content}</Markdown> : <div className="whitespace-pre-wrap">{msg.content}</div>}
+                      {msg.image && (
+                        <div className="mt-3 space-y-2">
+                          <img
+                            src={msg.image.dataUrl}
+                            alt={`Generated image: ${msg.image.prompt}`}
+                            className="max-h-[60vh] w-auto max-w-full rounded-xl object-contain"
+                          />
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="gap-2"
+                            onClick={() => {
+                              const link = document.createElement('a')
+                              link.href = msg.image!.dataUrl
+                              link.download = `rizoticllm-${msg.image!.created}.png`
+                              link.click()
+                            }}
+                          >
+                            <Download className="size-3.5" /> Download
+                          </Button>
+                        </div>
+                      )}
                       {msg.meta && (
                         <div className="flex items-center gap-2 mt-2 flex-wrap text-[11px] opacity-70 tabular-nums">
                           {msg.meta.platform && <span>{msg.meta.platform}</span>}
@@ -447,12 +518,24 @@ const ChatPage: FC = () => {
         <div className="shrink-0 border-t bg-background/80 px-4 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/70">
           <div className="mx-auto max-w-3xl">
             <div className="flex items-end gap-2 rounded-2xl border bg-background px-4 py-3 shadow-sm">
+              <Button
+                type="button"
+                variant={composerMode === 'image' ? 'default' : 'ghost'}
+                size="sm"
+                className="shrink-0 gap-1.5 rounded-xl"
+                aria-pressed={composerMode === 'image'}
+                onClick={() => setComposerMode(mode => mode === 'image' ? 'text' : 'image')}
+                title="Explicitly generate a real image"
+              >
+                <ImageIcon className="size-4" />
+                <span className="hidden sm:inline">Image</span>
+              </Button>
               <textarea
                 ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder="Message…"
+                placeholder={composerMode === 'image' ? 'Describe the image to generate…' : 'Message…'}
                 rows={1}
                 className="min-h-[24px] max-h-[160px] flex-1 resize-none overflow-y-auto bg-transparent text-sm focus:outline-none placeholder:text-muted-foreground"
                 style={textareaStyle}
@@ -467,7 +550,11 @@ const ChatPage: FC = () => {
                 {loading ? '...' : 'Send'}
               </Button>
             </div>
-            <p className="mt-2 text-center text-[11px] text-muted-foreground">Private to your account. Open Settings for API access, models, and analytics.</p>
+            <p className="mt-2 text-center text-[11px] text-muted-foreground">
+              {composerMode === 'image'
+                ? 'Image mode is on. The next prompt generates a real image.'
+                : 'Clear image requests generate real images automatically, or choose Image mode.'}
+            </p>
           </div>
         </div>
       </div>

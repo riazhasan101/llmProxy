@@ -40,7 +40,7 @@ function extractApiToken(req: Request): string | undefined {
   return undefined;
 }
 
-function loadUser(userId: number): ProxyAuthUser | null {
+export function loadProxyAuthUser(userId: number): ProxyAuthUser | null {
   const row = getDb().prepare(`
     SELECT id, email, role, status, disabled,
            rpm_limit, rpd_limit, monthly_token_budget,
@@ -80,7 +80,7 @@ export function authenticateProxyRequest(req: Request): ProxyAuthResult | null {
   const session = resolvePersonalToken(token);
   if (!session) return null;
 
-  const user = loadUser(session.userId);
+  const user = loadProxyAuthUser(session.userId);
   if (!user) return null;
 
   if (user.disabled) {

@@ -1,5 +1,6 @@
 import { getDb, getSetting } from '../db/index.js';
 import { decrypt } from '../lib/crypto.js';
+import { userKeysClause, userKeysParams } from '../lib/key-access.js';
 
 export interface ImageModelRow {
   id: number;
@@ -23,6 +24,12 @@ export interface ImageGenerationResult {
   modelId: string;
   base64: string;
   mimeType: string;
+}
+
+export interface ImageAccessContext {
+  billingUserId?: number | null;
+  scopeUserId?: number | null;
+  useOwnKeys?: boolean;
 }
 
 export class ImagesError extends Error {
@@ -59,10 +66,18 @@ export function resolveImageChain(model: string | undefined): ImageModelRow[] {
   return all.filter(row => row.model_id === requested);
 }
 
-function getPlatformKey(platform: string): string | null {
-  const row = getDb().prepare(
-    "SELECT encrypted_key, iv, auth_tag FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown') ORDER BY id LIMIT 1",
-  ).get(platform) as { encrypted_key: string; iv: string; auth_tag: string } | undefined;
+function getPlatformKey(platform: string, access: ImageAccessContext): string | null {
+  const scoped = access.scopeUserId != null;
+  const clause = scoped ? ` AND ${userKeysClause(access.useOwnKeys === true)}` : '';
+  const params = scoped
+    ? [platform, ...userKeysParams(access.useOwnKeys === true, access.scopeUserId!)]
+    : [platform];
+  const row = getDb().prepare(`
+    SELECT encrypted_key, iv, auth_tag FROM api_keys
+    WHERE platform = ? AND enabled = 1 AND paused = 0
+      AND status IN ('healthy', 'unknown')${clause}
+    ORDER BY id LIMIT 1
+  `).get(...params) as { encrypted_key: string; iv: string; auth_tag: string } | undefined;
   if (!row) return null;
   try {
     return decrypt(row.encrypted_key, row.iv, row.auth_tag);
@@ -104,6 +119,7 @@ async function callPollinations(
   row: ImageModelRow,
   prompt: string,
   options: ImageGenerationOptions,
+  access: ImageAccessContext,
 ): Promise<{ base64: string; mimeType: string }> {
   const params = new URLSearchParams({
     model: row.model_id,
@@ -112,9 +128,12 @@ async function callPollinations(
     enhance: 'false',
   });
   if (options.seed != null) params.set('seed', String(options.seed));
-  const key = getPlatformKey('pollinations');
+  const key = getPlatformKey('pollinations', access);
+  if (!key || key === 'keyless') {
+    throw new ImagesError('no usable Pollinations API key (generation now requires authentication)', 503);
+  }
   const headers: Record<string, string> = {};
-  if (key && key !== 'keyless') headers.Authorization = `Bearer ${key}`;
+  headers.Authorization = `Bearer ${key}`;
   const res = await fetch(
     `https://gen.pollinations.ai/image/${encodeURIComponent(prompt)}?${params}`,
     { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) },
@@ -126,8 +145,9 @@ async function callCloudflare(
   row: ImageModelRow,
   prompt: string,
   options: ImageGenerationOptions,
+  access: ImageAccessContext,
 ): Promise<{ base64: string; mimeType: string }> {
-  const key = getPlatformKey('cloudflare');
+  const key = getPlatformKey('cloudflare', access);
   if (!key) throw new ImagesError('no usable Cloudflare key', 503);
   const sep = key.indexOf(':');
   if (sep === -1) throw new ImagesError('cloudflare key is not in account_id:token form', 500);
@@ -163,13 +183,14 @@ function logImageRequest(
   status: 'success' | 'error',
   latencyMs: number,
   error: string | null,
+  billingUserId: number | null,
 ): void {
   try {
     getDb().prepare(`
       INSERT INTO requests
-        (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type)
-      VALUES (?, ?, NULL, ?, 0, 0, ?, ?, 'image')
-    `).run(row.platform, row.model_id, status, latencyMs, error);
+        (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, user_id)
+      VALUES (?, ?, NULL, ?, 0, 0, ?, ?, 'image', ?)
+    `).run(row.platform, row.model_id, status, latencyMs, error, billingUserId);
   } catch (e) {
     console.error('Failed to log image request:', e);
   }
@@ -179,6 +200,7 @@ export async function runImageGeneration(
   model: string | undefined,
   prompt: string,
   options: ImageGenerationOptions,
+  access: ImageAccessContext = {},
 ): Promise<ImageGenerationResult> {
   const chain = resolveImageChain(model);
   if (chain.length === 0) {
@@ -191,15 +213,14 @@ export async function runImageGeneration(
 
   let lastError: ImagesError | null = null;
   for (const row of chain) {
-    if (row.platform === 'cloudflare' && !getPlatformKey('cloudflare')) continue;
     const started = Date.now();
     try {
       const image = row.platform === 'pollinations'
-        ? await callPollinations(row, prompt, options)
+        ? await callPollinations(row, prompt, options, access)
         : row.platform === 'cloudflare'
-          ? await callCloudflare(row, prompt, options)
+          ? await callCloudflare(row, prompt, options, access)
           : (() => { throw new ImagesError(`no image adapter for platform '${row.platform}'`, 500); })();
-      logImageRequest(row, 'success', Date.now() - started, null);
+      logImageRequest(row, 'success', Date.now() - started, null, access.billingUserId ?? null);
       return {
         created: Math.floor(Date.now() / 1000),
         platform: row.platform,
@@ -210,13 +231,13 @@ export async function runImageGeneration(
       const current = err instanceof ImagesError
         ? err
         : new ImagesError(err instanceof Error ? err.message : String(err), 502);
-      logImageRequest(row, 'error', Date.now() - started, current.message.slice(0, 300));
+      logImageRequest(row, 'error', Date.now() - started, current.message.slice(0, 300), access.billingUserId ?? null);
       lastError = current;
     }
   }
 
   throw new ImagesError(
     `All image providers failed${lastError ? ` (last: ${lastError.message.slice(0, 160)})` : ' (no usable keys)'}.`,
-    lastError?.status === 429 ? 429 : 502,
+    lastError?.status === 429 ? 429 : lastError?.status === 503 ? 503 : 502,
   );
 }

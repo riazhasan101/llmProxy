@@ -39,7 +39,8 @@ describe('images service', () => {
     expect(resolveImageChain('auto')[0].model_id).toBe('flux');
   });
 
-  it('calls Pollinations anonymously and normalizes binary image output', async () => {
+  it('calls Pollinations with a server-side key and normalizes binary image output', async () => {
+    addKey('pollinations', 'sk_test');
     const bytes = new Uint8Array([1, 2, 3, 4]);
     const fetchMock = vi.fn(async () => new Response(bytes, {
       status: 200,
@@ -63,9 +64,19 @@ describe('images service', () => {
     expect(url).toContain('gen.pollinations.ai/image/cat%20in%20space');
     expect(url).toContain('width=512');
     expect(url).toContain('seed=7');
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({
+      Authorization: 'Bearer sk_test',
+    });
+  });
+
+  it('rejects Pollinations generation when no provider key is configured', async () => {
+    await expect(
+      runImageGeneration('flux', 'cat', { width: 512, height: 512 }),
+    ).rejects.toMatchObject({ status: 503 });
   });
 
   it('fails over from Pollinations errors to Cloudflare and normalizes JSON base64', async () => {
+    addKey('pollinations', 'sk_test');
     addKey('cloudflare', 'acct:test-token');
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response('busy', { status: 429 }))
@@ -99,6 +110,7 @@ describe('images service', () => {
   });
 
   it("logs attempts with request_type='image'", async () => {
+    addKey('pollinations', 'sk_test');
     globalThis.fetch = vi.fn(async () => new Response(new Uint8Array([1]), {
       status: 200,
       headers: { 'Content-Type': 'image/png' },
