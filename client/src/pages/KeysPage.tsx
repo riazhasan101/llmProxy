@@ -167,6 +167,8 @@ function UnifiedKeySection() {
         <code className="font-mono">/v1/responses</code>
         <span className="text-muted-foreground">Embeddings</span>
         <code className="font-mono">/v1/embeddings <span className="text-muted-foreground">(model: "auto" or a family from Settings → Models → Embeddings)</span></code>
+        <span className="text-muted-foreground">Images</span>
+        <code className="font-mono">/v1/images/generations <span className="text-muted-foreground">(model: "auto" or a model from Settings → Models → Images)</span></code>
       </div>
     </section>
   )
