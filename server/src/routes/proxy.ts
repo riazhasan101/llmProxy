@@ -388,6 +388,46 @@ export function isPaymentRequiredError(err: any): boolean {
     || msg.includes('insufficient balance');
 }
 
+// An upstream provider rejected the PROVIDER key we hold for it (revoked,
+// expired, wrong permissions, typo'd when added). This is NOT the caller's
+// RizoticLLM key being wrong, but providers word it as "Invalid API key", and
+// passing that text straight through made clients believe their unified key
+// was broken. Such keys won't heal in 90s, so bench them for hours instead of
+// re-hitting them on every request.
+export const UPSTREAM_AUTH_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+export function isUpstreamAuthError(err: any): boolean {
+  const msg = (err?.message ?? '').toLowerCase();
+  return msg.includes('api error 401') || msg.includes('api error 403')
+    || msg.includes('api key not valid') || msg.includes('api_key_invalid')
+    || msg.includes('invalid api key') || msg.includes('invalid_api_key')
+    || msg.includes('incorrect api key') || msg.includes('authentication failed')
+    || msg.includes('unauthorized');
+}
+
+/** Cooldown to apply to a model+key after a retryable failure. */
+export function failoverCooldownMs(
+  err: any,
+  route: { platform: string; modelId: string; keyId: number; rpdLimit?: number | null; tpdLimit?: number | null },
+): number {
+  if (isPaymentRequiredError(err)) return PAYMENT_REQUIRED_COOLDOWN_MS;
+  if (isUpstreamAuthError(err)) return UPSTREAM_AUTH_COOLDOWN_MS;
+  return getCooldownDurationForLimit(route.platform as any, route.modelId, route.keyId, {
+    rpd: route.rpdLimit ?? null,
+    tpd: route.tpdLimit ?? null,
+  } as any);
+}
+
+/** Client-facing text for "every route failed", without blaming the caller's key. */
+export function describeExhaustedError(attempts: number, lastError: any): string {
+  const last = sanitizeProviderErrorMessage(lastError?.message);
+  if (isUpstreamAuthError(lastError)) {
+    return `All available models failed after ${attempts} attempts. Your RizoticLLM key is valid — `
+      + `an upstream provider rejected its own stored key (fix or remove it in Dashboard → Keys). Last: ${last}`;
+  }
+  return `All models rate-limited after ${attempts} attempts. Last: ${last}`;
+}
+
 // Pull the incremental text out of a streaming chunk for token counting.
 // Must tolerate chunks that carry no `choices` array at all: some providers
 // (e.g. Groq) emit usage/keepalive frames shaped like `{usage:{...}}` with no
@@ -1065,17 +1105,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // Put this model+key on cooldown and try the next one
         const skipId = `${route.platform}:${route.modelId}:${route.keyId}`;
         skipKeys.add(skipId);
-        setCooldown(
-          route.platform,
-          route.modelId,
-          route.keyId,
-          isPaymentRequiredError(err)
-            ? PAYMENT_REQUIRED_COOLDOWN_MS
-            : getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, {
-                rpd: route.rpdLimit,
-                tpd: route.tpdLimit,
-              }),
-        );
+        setCooldown(route.platform, route.modelId, route.keyId, failoverCooldownMs(err, route));
         recordRateLimitHit(route.modelDbId);
         lastError = err;
         console.log(`[Proxy] ${safeError.slice(0, 60)} from ${route.displayName}, falling back (attempt ${attempt + 1}/${MAX_RETRIES})`);
@@ -1096,7 +1126,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // Exhausted all retries
   res.status(429).json({
     error: {
-      message: `All models rate-limited after ${MAX_RETRIES} attempts. Last: ${sanitizeProviderErrorMessage(lastError?.message)}`,
+      message: describeExhaustedError(MAX_RETRIES, lastError),
       type: 'rate_limit_error',
     },
   });

@@ -32,12 +32,42 @@ export interface ProxyAuthResult {
   isAdmin: boolean;
 }
 
+function cleanToken(raw: unknown): string | undefined {
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof v !== 'string') return undefined;
+  // Tolerate copy/paste damage: surrounding whitespace, quotes, a doubled
+  // "Bearer " prefix, or a trailing newline from an env file.
+  let t = v.trim().replace(/^bearer\s+/i, '').trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+  if (!t || t.toLowerCase() === 'undefined' || t.toLowerCase() === 'null') return undefined;
+  t = t.split(/\s+/)[0];
+  return t || undefined;
+}
+
+/**
+ * Every place a client might put the key, in priority order. SDKs differ:
+ * OpenAI → `Authorization: Bearer`, Anthropic → `x-api-key`,
+ * Google GenAI → `x-goog-api-key` / `?key=`, Azure-style → `api-key`.
+ * Some tools send TWO of these (e.g. a stale OPENAI_API_KEY bearer plus the
+ * real key in x-api-key), so callers must try all candidates, not just the first.
+ */
+export function extractApiTokenCandidates(req: Request): string[] {
+  const out: string[] = [];
+  const push = (raw: unknown) => {
+    const t = cleanToken(raw);
+    if (t && !out.includes(t)) out.push(t);
+  };
+  push(req.headers.authorization);
+  push(req.headers['x-api-key']);
+  push(req.headers['x-goog-api-key']);
+  push(req.headers['api-key']);
+  const q = (req.query ?? {}) as Record<string, unknown>;
+  push(q.key);
+  push(q.api_key);
+  return out;
+}
+
 function extractApiToken(req: Request): string | undefined {
-  const auth = req.headers.authorization;
-  if (auth?.toLowerCase().startsWith('bearer ')) return auth.slice(7).trim();
-  const xKey = req.headers['x-api-key'];
-  if (typeof xKey === 'string' && xKey.trim()) return xKey.trim();
-  return undefined;
+  return extractApiTokenCandidates(req)[0];
 }
 
 export function loadProxyAuthUser(userId: number): ProxyAuthUser | null {
@@ -69,15 +99,19 @@ export function loadProxyAuthUser(userId: number): ProxyAuthUser | null {
  * Throws { status, message, type } when the user exists but cannot use the API.
  */
 export function authenticateProxyRequest(req: Request): ProxyAuthResult | null {
-  const token = extractApiToken(req);
-  if (!token) return null;
+  const candidates = extractApiTokenCandidates(req);
+  if (candidates.length === 0) return null;
 
   const unifiedKey = getUnifiedApiKey();
-  if (unifiedKey && timingSafeStringEqual(token, unifiedKey)) {
+  if (unifiedKey && candidates.some(t => timingSafeStringEqual(t, unifiedKey))) {
     return { scopeUserId: null, user: null, isAdmin: true };
   }
 
-  const session = resolvePersonalToken(token);
+  let session: ReturnType<typeof resolvePersonalToken> = null;
+  for (const t of candidates) {
+    session = resolvePersonalToken(t);
+    if (session) break;
+  }
   if (!session) return null;
 
   const user = loadProxyAuthUser(session.userId);

@@ -13,9 +13,12 @@ import { recordRequest, recordTokens, setCooldown, getCooldownDurationForLimit, 
 import { contentToString } from '../lib/content.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
+import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { authenticateProxyRequest, checkUserLimits } from '../lib/proxy-auth.js';
 import {
   isRetryableError,
+  failoverCooldownMs,
+  describeExhaustedError,
   isPaymentRequiredError,
   getStickyModel,
   setStickyModel,
@@ -667,15 +670,13 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
 
       if (isRetryableError(err)) {
         skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
-        setCooldown(route.platform, route.modelId, route.keyId, isPaymentRequiredError(err)
-          ? PAYMENT_REQUIRED_COOLDOWN_MS
-          : getCooldownDurationForLimit(route.platform, route.modelId, route.keyId, { rpd: route.rpdLimit, tpd: route.tpdLimit }));
+        setCooldown(route.platform, route.modelId, route.keyId, failoverCooldownMs(err, route));
         recordRateLimitHit(route.modelDbId);
         lastError = err;
         continue;
       }
 
-      res.status(502).json({ error: { message: `Provider error (${route.displayName}): ${err.message}`, type: 'provider_error' } });
+      res.status(502).json({ error: { message: `Provider error (${route.displayName}): ${sanitizeProviderErrorMessage(err.message)}`, type: 'provider_error' } });
       return;
     }
   }
@@ -684,7 +685,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
   // (reachable since empty-completion failover can burn every attempt after
   // streamStarted) — close the SSE stream with a failed event instead of
   // writing JSON onto a committed event-stream response.
-  const exhaustedMsg = `All models rate-limited after ${MAX_RETRIES} attempts. Last: ${lastError?.message}`;
+  const exhaustedMsg = describeExhaustedError(MAX_RETRIES, lastError);
   if (streamStarted) {
     sse('response.failed', { response: { id: responseId, object: 'response', status: 'failed', error: { message: exhaustedMsg, type: 'rate_limit_error' } } });
     res.end();

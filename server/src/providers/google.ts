@@ -9,6 +9,13 @@ import type {
 } from '@rizoticllm/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
 import { contentToString } from '../lib/content.js';
+import crypto from 'crypto';
+import {
+  SKIP_THOUGHT_SIGNATURE,
+  modelRequiresThoughtSignatures,
+  recallThoughtSignature,
+  rememberThoughtSignature,
+} from '../lib/thought-signatures.js';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -210,7 +217,8 @@ async function userContentToParts(content: ChatMessage['content']): Promise<Gemi
 // Translate OpenAI messages to Gemini format. Content may arrive as a string,
 // null, or the OpenAI multimodal array envelope. System/assistant/tool messages
 // flatten to text; user messages additionally carry images as inlineData parts.
-async function toGeminiContents(messages: ChatMessage[]) {
+async function toGeminiContents(messages: ChatMessage[], modelId = '') {
+  const needsSignatures = modelRequiresThoughtSignatures(modelId);
   const systemMessages = messages
     .filter(m => m.role === 'system')
     .map(m => contentToString(m.content))
@@ -234,9 +242,18 @@ async function toGeminiContents(messages: ChatMessage[]) {
           parts.push({ text: assistantText });
         }
 
+        let firstCall = true;
         for (const call of m.tool_calls ?? []) {
+          // Clients rarely echo `thought_signature` back, so recover it from
+          // the server-side cache; if it's still unknown (restart, or the call
+          // came from another provider), Gemini thinking models need the
+          // documented skip sentinel on the first call of the step or they
+          // 400 with "missing a thought_signature".
+          let signature = call.thought_signature ?? recallThoughtSignature(call.id);
+          if (!signature && needsSignatures && firstCall) signature = SKIP_THOUGHT_SIGNATURE;
+          firstCall = false;
           parts.push({
-            thoughtSignature: call.thought_signature,
+            ...(signature ? { thoughtSignature: signature } : {}),
             functionCall: {
               id: call.id,
               name: call.function.name,
@@ -294,7 +311,10 @@ function extractToolCalls(parts: GeminiPart[] | undefined): ChatToolCall[] {
   for (const part of parts) {
     if (!part.functionCall?.name) continue;
 
-    const id = part.functionCall.id ?? `call_${Date.now()}_${fallbackIndex++}`;
+    // Gemini usually omits ids; mint a collision-proof one so the signature
+    // cache (keyed by id) can't confuse two calls from different requests.
+    const id = part.functionCall.id ?? `call_${crypto.randomBytes(9).toString('hex')}_${fallbackIndex++}`;
+    rememberThoughtSignature(id, part.thoughtSignature);
     calls.push({
       id,
       type: 'function',
@@ -327,7 +347,7 @@ export class GoogleProvider extends BaseProvider {
     modelId: string,
     options?: CompletionOptions,
   ): Promise<ChatCompletionResponse> {
-    const { contents, systemInstruction } = await toGeminiContents(messages);
+    const { contents, systemInstruction } = await toGeminiContents(messages, modelId);
 
     const body: Record<string, unknown> = {
       contents,
@@ -390,7 +410,7 @@ export class GoogleProvider extends BaseProvider {
     modelId: string,
     options?: CompletionOptions,
   ): AsyncGenerator<ChatCompletionChunk> {
-    const { contents, systemInstruction } = await toGeminiContents(messages);
+    const { contents, systemInstruction } = await toGeminiContents(messages, modelId);
 
     const body: Record<string, unknown> = {
       contents,
