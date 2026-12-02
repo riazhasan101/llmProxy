@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useAllPlatforms } from '@/lib/gateways'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -41,7 +42,7 @@ interface ProviderKeyRow {
   createdAt: string
 }
 
-const BYOK_PLATFORMS = [
+const BASE_BYOK_PLATFORMS = [
   { value: 'google', label: 'Google AI Studio' },
   { value: 'groq', label: 'Groq' },
   { value: 'cerebras', label: 'Cerebras' },
@@ -67,6 +68,7 @@ export default function AccountPage({
   embedded?: boolean
   section?: AccountSection
 }) {
+  const BYOK_PLATFORMS = useAllPlatforms(BASE_BYOK_PLATFORMS)
   const queryClient = useQueryClient()
   const [copied, setCopied] = useState<'key' | 'url' | null>(null)
   const [showFullKey, setShowFullKey] = useState(false)

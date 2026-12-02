@@ -1,8 +1,10 @@
 ﻿import { Router } from 'express';
+import type { Platform } from '@rizoticllm/shared/types.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { resolveProvider } from '../providers/index.js';
+import { GATEWAY_PLATFORMS } from '../providers/gateways.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
 
 export const keysRouter = Router();
@@ -14,7 +16,8 @@ const PLATFORMS = [
   'google', 'groq', 'cerebras', 'sambanova', 'nvidia', 'mistral',
   'openrouter', 'github', 'cohere', 'cloudflare', 'zhipu', 'ollama',
   'kilo', 'pollinations', 'llm7', 'huggingface', 'opencode', 'custom',
-] as const;
+  ...GATEWAY_PLATFORMS,
+] as [string, ...string[]];
 
 // `key` is optional so keyless providers (Kilo's anonymous gateway) can be added
 // without one; the handler enforces a non-empty key for everyone else.
@@ -104,7 +107,7 @@ keysRouter.post('/', (req: Request, res: Response) => {
 
   const { platform, label } = parsed.data;
   const isPool = parsed.data.isPool !== false; // default: shared pool
-  const isKeyless = resolveProvider(platform)?.keyless === true;
+  const isKeyless = resolveProvider(platform as Platform)?.keyless === true;
   const rawKey = parsed.data.key?.trim() ?? '';
 
   if (!isKeyless && !rawKey) {

@@ -2,6 +2,7 @@
 import { createApp } from './app.js';
 import { initDb } from './db/index.js';
 import { startHealthChecker } from './services/health.js';
+import { startFreeCatalogSync } from './services/free-catalog.js';
 
 const PORT = process.env.PORT ?? 3005;
 // Dual-stack ('::') by default so the dashboard is reachable over both IPv4
@@ -18,6 +19,7 @@ async function main() {
     console.log(`Server running on http://${display}:${PORT}`);
     console.log(`Proxy endpoint: http://${display}:${PORT}/v1/chat/completions`);
     startHealthChecker();
+    startFreeCatalogSync();
   };
 
   const server = app.listen(Number(PORT), HOST, onReady(HOST));

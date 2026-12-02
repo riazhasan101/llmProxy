@@ -4,6 +4,7 @@ import { GoogleProvider } from './google.js';
 import { OpenAICompatProvider } from './openai-compat.js';
 import { CohereProvider } from './cohere.js';
 import { CloudflareProvider } from './cloudflare.js';
+import { CATALOG_GATEWAYS, GATEWAY_PLATFORMS } from './gateways.js';
 
 const providers = new Map<Platform, BaseProvider>();
 
@@ -166,6 +167,20 @@ register(new OpenAICompatProvider({
 // returned 402 on every model — "Quota exceeded and account balance is
 // $0.0, please pay with fiat or send tao". The "free" tier requires a
 // non-zero balance, which conflicts with the project's no-card criterion.
+
+// FreeLLMAPI-catalog gateways (ElectronHub, Inferbase, Routeway, OVH …).
+// Plain OpenAI-compatible; models arrive via services/free-catalog.ts.
+for (const platform of GATEWAY_PLATFORMS) {
+  const g = CATALOG_GATEWAYS[platform];
+  register(new OpenAICompatProvider({
+    platform,
+    name: g.name,
+    baseUrl: g.baseUrl,
+    extraHeaders: g.extraHeaders,
+    timeoutMs: g.timeoutMs ?? 60_000,
+    keyless: g.keyless,
+  }));
+}
 
 // Placeholder so getProvider('custom')/hasProvider('custom')/getAllProviders()
 // behave — but the real instance is built per-key by resolveProvider(), since

@@ -27,7 +27,43 @@ export type Platform =
   | 'opencode'
   // User-configured OpenAI-compatible endpoint (llama.cpp, LM Studio, vLLM,
   // Ollama, any base_url). The endpoint URL lives on the api_keys row; see #117.
-  | 'custom';
+  | 'custom'
+  // Free OpenAI-compatible gateways fed by the FreeLLMAPI catalog
+  // (server/src/providers/gateways.ts).
+  | GatewayPlatform;
+
+/** Platforms registered from server/src/providers/gateways.ts. */
+export type GatewayPlatform =
+  | 'electronhub'
+  | 'inferbase'
+  | 'airforce'
+  | 'waterfall'
+  | 'dreamprompting'
+  | 'router9'
+  | 'septor'
+  | 'gizmo'
+  | 'kenari'
+  | 'modelscope'
+  | 'clod'
+  | 'blockrun'
+  | 'llmtr'
+  | 'simplellm'
+  | 'kiosapi'
+  | 'plugsky'
+  | 'typhoon'
+  | 'nabh'
+  | 'logfare'
+  | 'blaze'
+  | 'radeon'
+  | 'ovh'
+  | 'agnes'
+  | 'routeway'
+  | 'bazaarlink'
+  | 'aion'
+  | 'requesty'
+  | 'sealion'
+  | 'unorouter'
+  | 'xkiro';
 
 export interface Model {
   id: number;

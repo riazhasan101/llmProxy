@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useAllPlatforms } from '@/lib/gateways'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -61,7 +62,7 @@ interface BlockedIdentity {
   created_at: string
 }
 
-const PLATFORMS: { value: string; label: string; url: string; keyless?: boolean }[] = [
+const BASE_PLATFORMS: { value: string; label: string; url: string; keyless?: boolean }[] = [
   { value: 'google', label: 'Google AI Studio', url: 'https://aistudio.google.com/apikey' },
   { value: 'groq', label: 'Groq', url: 'https://console.groq.com/keys' },
   { value: 'cerebras', label: 'Cerebras', url: 'https://cloud.cerebras.ai' },
@@ -82,6 +83,7 @@ const PLATFORMS: { value: string; label: string; url: string; keyless?: boolean 
 ]
 
 export default function UsersPage({ embedded = false }: { embedded?: boolean }) {
+  const PLATFORMS = useAllPlatforms(BASE_PLATFORMS)
   const [isAdmin, setIsAdmin] = useState(false)
   const [search, setSearch] = useState('')
   const [editingUser, setEditingUser] = useState<number | null>(null)
@@ -863,10 +865,10 @@ function KeyForm({
   busy,
   saveLabel = 'Save key',
 }: {
-  platforms: typeof PLATFORMS
+  platforms: typeof BASE_PLATFORMS
   form: { platform: string; key: string; label: string }
   setForm: (fn: (v: { platform: string; key: string; label: string }) => { platform: string; key: string; label: string }) => void
-  selected?: (typeof PLATFORMS)[number]
+  selected?: (typeof BASE_PLATFORMS)[number]
   userEmail: string
   onCancel: () => void
   onSave: () => void

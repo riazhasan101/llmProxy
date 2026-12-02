@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import type { Platform } from '@rizoticllm/shared/types.js';
+import { CATALOG_GATEWAYS, GATEWAY_PLATFORMS } from '../providers/gateways.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
@@ -15,6 +17,16 @@ function getCurrentUser(req: Request): { userId: number; email: string } | null 
   if (!token) return null;
   return validateSession(token) ?? null;
 }
+
+// Free gateways from the FreeLLMAPI catalog, for the dashboard provider pickers.
+userRouter.get('/gateways', (_req: Request, res: Response) => {
+  res.json(Object.entries(CATALOG_GATEWAYS).map(([value, g]) => ({
+    value,
+    label: g.keyless ? `${g.name} (no key needed)` : `${g.name} (free key)`,
+    url: g.url,
+    keyless: g.keyless === true,
+  })));
+});
 
 userRouter.get('/me', (req: Request, res: Response) => {
   const user = getCurrentUser(req);
@@ -200,7 +212,8 @@ const BYOK_PLATFORMS = [
   'google', 'groq', 'cerebras', 'sambanova', 'nvidia', 'mistral',
   'openrouter', 'github', 'cohere', 'cloudflare', 'zhipu', 'ollama',
   'kilo', 'pollinations', 'llm7', 'huggingface', 'opencode',
-] as const;
+  ...GATEWAY_PLATFORMS,
+] as [string, ...string[]];
 
 function assertApprovedUser(userId: number): { ok: true } | { ok: false; status: number; message: string; type: string } {
   const row = getDb().prepare('SELECT role, status, disabled FROM users WHERE id = ?').get(userId) as
@@ -300,7 +313,7 @@ userRouter.post('/provider-keys', (req: Request, res: Response) => {
   }
 
   const { platform, label } = parsed.data;
-  const isKeyless = resolveProvider(platform)?.keyless === true;
+  const isKeyless = resolveProvider(platform as Platform)?.keyless === true;
   const rawKey = parsed.data.key?.trim() ?? '';
   if (!isKeyless && !rawKey) {
     res.status(400).json({ error: { message: 'key is required' } });

@@ -1,6 +1,7 @@
 ﻿import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { getUnifiedApiKey, regenerateUnifiedKey } from '../db/index.js';
+import { getFreeCatalogStatus, syncFreeCatalog } from '../services/free-catalog.js';
 
 export const settingsRouter = Router();
 
@@ -15,3 +16,17 @@ settingsRouter.post('/api-key/regenerate', (_req: Request, res: Response) => {
   res.json({ apiKey: newKey });
 });
 
+
+// FreeLLMAPI public catalog (~500 free models across ~60 providers).
+settingsRouter.get('/free-catalog', (_req: Request, res: Response) => {
+  res.json(getFreeCatalogStatus());
+});
+
+settingsRouter.post('/free-catalog/sync', async (_req: Request, res: Response) => {
+  try {
+    const result = await syncFreeCatalog();
+    res.json({ ok: true, result, status: getFreeCatalogStatus() });
+  } catch (err: any) {
+    res.status(502).json({ error: { message: `catalog sync failed: ${err?.message ?? err}`, type: 'catalog_sync_error' } });
+  }
+});
