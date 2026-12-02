@@ -47,6 +47,16 @@ export class OpenAICompatProvider extends BaseProvider {
     return this.keyless ? {} : { 'Authorization': `Bearer ${apiKey}` };
   }
 
+  /** Raw GET {baseUrl}/models — used by model discovery. */
+  async listModels(apiKey: string): Promise<unknown> {
+    const res = await this.fetchWithTimeout(`${this.baseUrl}/models`, {
+      method: 'GET',
+      headers: { ...this.authHeader(apiKey), ...this.extraHeaders },
+    }, 20000);
+    if (!res.ok) throw new Error(`${this.name} API error ${res.status} listing models`);
+    return res.json();
+  }
+
   async chatCompletion(
     apiKey: string,
     messages: ChatMessage[],

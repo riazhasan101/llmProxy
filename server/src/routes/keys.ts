@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { resolveProvider } from '../providers/index.js';
 import { GATEWAY_PLATFORMS } from '../providers/gateways.js';
+import { DISCOVERY_RULES, discoverFreeModels } from '../services/model-discovery.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
 
 export const keysRouter = Router();
@@ -158,6 +159,12 @@ keysRouter.post('/', (req: Request, res: Response) => {
     enabled: true,
     isPool,
   });
+
+  // A new key may unlock a whole provider catalog — discover its free models
+  // in the background (never blocks or fails the request).
+  if (DISCOVERY_RULES[platform] && process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+    discoverFreeModels().catch(() => { /* logged inside */ });
+  }
 });
 
 // ── Custom OpenAI-compatible providers (#117, #212) ───────────────────────
