@@ -4,11 +4,14 @@ import { apiFetch, setToken, UNAUTHORIZED_EVENT } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ForgotPassword, GoogleButton, MfaStep } from '@/components/auth-extras'
+import { consumeAuthHash, type HashAuth, type MfaChallenge, type MfaMethod } from '@/lib/auth-hash'
 
 interface AuthStatus {
   needsSetup: boolean
   authenticated: boolean
   email: string | null
+  providers?: { google: boolean; emailCodes: boolean }
 }
 
 interface AuthResponse {
@@ -16,6 +19,10 @@ interface AuthResponse {
   email?: string
   message?: string
   pending?: boolean
+  mfaRequired?: boolean
+  ticket?: string
+  methods?: MfaMethod[]
+  emailSent?: boolean
   error?: { message: string; type: string }
 }
 
@@ -27,14 +34,21 @@ function Centered({ children }: { children: ReactNode }) {
   )
 }
 
-function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login' | 'signup'; onAuthed: () => void }) {
+function AuthForm({ mode, onAuthed, providers, initial }: {
+  mode: 'setup' | 'login' | 'signup'
+  onAuthed: () => void
+  providers?: AuthStatus['providers']
+  initial?: HashAuth
+}) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [mobile, setMobile] = useState('')
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
+  const [error, setError] = useState(initial?.error ?? '')
+  const [success, setSuccess] = useState(initial?.pending ?? '')
   const [busy, setBusy] = useState(false)
+  const [mfa, setMfa] = useState<MfaChallenge | null>(initial?.mfa ?? null)
+  const [forgot, setForgot] = useState(false)
 
   const isSetup = mode === 'setup'
   const [isSignup, setIsSignup] = useState(mode === 'signup')
@@ -57,6 +71,12 @@ function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login' | 'signup'; onAu
 
       if (res.pending || (!res.token && res.message)) {
         setSuccess(res.message || 'Wait for Approval. Your account is pending administrator review.')
+        setPassword('')
+        return
+      }
+
+      if (res.mfaRequired && res.ticket) {
+        setMfa({ ticket: res.ticket, methods: res.methods ?? ['totp'], email: res.email, emailSent: res.emailSent })
         setPassword('')
         return
       }
@@ -102,6 +122,22 @@ function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login' | 'signup'; onAu
           >
             Back to sign in
           </Button>
+        </div>
+      </Centered>
+    )
+  }
+
+  if (mfa || forgot) {
+    return (
+      <Centered>
+        <div className="mb-6 flex items-center gap-2">
+          <span className="inline-block size-2 rounded-full bg-foreground" />
+          <span className="font-semibold tracking-tight text-sm">RizoticLLM</span>
+        </div>
+        <div className="rounded-3xl border bg-card p-6">
+          {mfa
+            ? <MfaStep challenge={mfa} onAuthed={onAuthed} onCancel={() => { setMfa(null); setError('') }} />
+            : <ForgotPassword emailCodes={!!providers?.emailCodes} onBack={() => setForgot(false)} />}
         </div>
       </Centered>
     )
@@ -207,13 +243,7 @@ function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login' | 'signup'; onAu
                 <button
                   type="button"
                   className="mt-2 w-full text-sm text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    alert(
-                      'For security, passwords can no longer be reset from this page.\n\n'
-                      + 'Ask the administrator to reset it. Admin: on the server run\n'
-                      + 'docker compose exec rizoticllm node server/dist/scripts/reset-password.js <your-email>',
-                    )
-                  }}
+                  onClick={() => { setForgot(true); setError('') }}
                 >
                   Forgot password?
                 </button>
@@ -221,6 +251,14 @@ function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login' | 'signup'; onAu
             </>
           )}
         </form>
+        {!isSetup && providers?.google && (
+          <div className="mt-4 space-y-3">
+            <div className="flex items-center gap-2 text-[10px] uppercase tracking-wide text-muted-foreground">
+              <span className="h-px flex-1 bg-border" />or<span className="h-px flex-1 bg-border" />
+            </div>
+            <GoogleButton />
+          </div>
+        )}
       </div>
     </Centered>
   )
@@ -228,6 +266,8 @@ function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login' | 'signup'; onAu
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
+  // Google sign-in lands back here with its result in the URL fragment.
+  const [hashAuth] = useState<HashAuth>(() => consumeAuthHash())
   const { data, isLoading, isError, refetch } = useQuery<AuthStatus>({
     queryKey: ['auth-status'],
     queryFn: () => apiFetch('/api/auth/status'),
@@ -257,7 +297,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
 
   if (data.needsSetup) return <AuthForm mode="setup" onAuthed={onAuthed} />
-  if (!data.authenticated) return <AuthForm mode="login" onAuthed={onAuthed} />
+  if (!data.authenticated) return <AuthForm mode="login" onAuthed={onAuthed} providers={data.providers} initial={hashAuth} />
 
   return <>{children}</>
 }

@@ -28,6 +28,21 @@ export class EmailService {
     return this.enabled;
   }
 
+  /** Generic send used for one-time codes. Returns false when SMTP is off or fails. */
+  async sendMail(to: string, subject: string, text: string, html: string): Promise<boolean> {
+    if (!this.enabled) {
+      console.log(`[Email] SMTP not configured — could not send "${subject.replace(/\d{6}/, '******')}" to ${to}`);
+      return false;
+    }
+    try {
+      await this.transporter!.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text, html });
+      return true;
+    } catch (error) {
+      console.error('[Email] Failed:', error);
+      return false;
+    }
+  }
+
   async sendApiKeyEmail(to: string, apiKey: string, userName?: string): Promise<boolean> {
     if (!this.enabled) {
       console.log(`[Email] Would send API key to ${to}`);
