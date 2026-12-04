@@ -13,6 +13,7 @@ import { ensureUserProfile } from './migrations/ensure-user-profile.js';
 import { ensureBlockedIdentities } from './migrations/ensure-blocked-identities.js';
 import { ensureKeyPool } from './migrations/ensure-key-pool.js';
 import { ensureUseOwnKeys } from './migrations/ensure-use-own-keys.js';
+import { ensureUserMfa } from './migrations/ensure-user-mfa.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.resolve(__dirname, '../../data/freeapi.db');
@@ -77,6 +78,7 @@ export function initDb(dbPath?: string): Database.Database {
   migrateUserApiKeys(db);
   ensureKeyPool(db);
   ensureUseOwnKeys(db);
+  ensureUserMfa(db);
   migrateUserPersonalToken(db);
   migrateEmbeddingsV1(db);
   migrateImagesV1(db);

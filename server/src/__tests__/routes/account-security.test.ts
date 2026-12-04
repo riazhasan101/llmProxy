@@ -33,7 +33,9 @@ describe('Admin account security', () => {
 
   it('no longer lets anyone reset a password without proof of ownership', async () => {
     const r = await call(app, 'POST', '/api/auth/reset-password', { email: 'admin@example.com', newPassword: 'hijacked!!' });
-    expect(r.status).toBe(403);
+    expect(r.status).toBe(400); // an emailed code is now required
+    const guess = await call(app, 'POST', '/api/auth/reset-password', { email: 'admin@example.com', code: '000000', newPassword: 'hijacked!!' });
+    expect(guess.status).toBe(400);
     expect((await call(app, 'POST', '/api/auth/login', { email: 'admin@example.com', password: 'hijacked!!' })).status).toBe(401);
     expect((await call(app, 'POST', '/api/auth/login', { email: 'admin@example.com', password: 'original-pass' })).status).toBe(200);
   });

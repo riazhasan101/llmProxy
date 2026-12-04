@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { KeyRound, Mail, Eye, EyeOff } from 'lucide-react'
+import { TwoFactorSection } from '@/components/two-factor-section'
 
 type Msg = { kind: 'ok' | 'err'; text: string } | null
 
@@ -134,6 +135,8 @@ export function AccountSecurityCard({ currentEmail }: { currentEmail: string }) 
           {emailBusy ? 'Saving…' : 'Change email'}
         </Button>
       </form>
+
+      <TwoFactorSection />
     </div>
   )
 }
