@@ -1,0 +1,16 @@
+# Used only when deploy/setup-domain.sh detects caddy-docker-proxy: Caddy then
+# reads these labels and serves https://$PUBLIC_DOMAIN with an automatic cert.
+services:
+  rizoticllm:
+    labels:
+      caddy: ${PUBLIC_DOMAIN:-llm.rizotic.com}
+      caddy.reverse_proxy: "{{upstreams 3005}}"
+      caddy.reverse_proxy.flush_interval: "-1"
+    networks:
+      - rizoticllm-net
+      - caddy-ingress
+
+networks:
+  caddy-ingress:
+    external: true
+    name: ${CADDY_LABEL_NETWORK}

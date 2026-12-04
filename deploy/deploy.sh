@@ -19,6 +19,14 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 
+echo "==> Public domain / HTTPS (shared Caddy)"
+rm -f .caddy-labels.env
+bash deploy/setup-domain.sh || echo "WARN: domain setup skipped"
+if [[ -f .caddy-labels.env ]]; then
+  set -a; source .caddy-labels.env; set +a
+  COMPOSE_FILES+=(-f deploy/docker-compose.caddy-labels.yml)
+fi
+
 echo "==> Building and starting Docker stack (prod overlay)"
 docker compose "${COMPOSE_FILES[@]}" pull || true
 docker compose "${COMPOSE_FILES[@]}" build --pull

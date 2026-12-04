@@ -15,3 +15,6 @@ update-hermes.sh
 
 # Monetization planning — private, never committed
 monetization/
+
+# written by deploy/setup-domain.sh
+.caddy-labels.env
