@@ -86,6 +86,7 @@ apply_block() {
 
   if ! "${validate[@]}" >/tmp/rizoticllm-caddy-validate.log 2>&1; then
     log "WARN: Caddy rejected the new config — restoring backup"
+    diagnose
     log "validate: $(head -c 400 /tmp/rizoticllm-caddy-validate.log | tr '\n' ' ')"
     cp -p "$backup" "$file"
     return 1
@@ -101,9 +102,19 @@ apply_block() {
 }
 
 # --- 1/2/3: find Caddy ------------------------------------------------------
+# Pick the Caddy that actually owns the public ports: a RUNNING container that
+# publishes :443/:80 (or is host-networked). Other projects may ship their own
+# Caddy containers (e.g. one stuck restarting) — those must not be touched.
 CADDY_CTR=""
 if command -v docker >/dev/null 2>&1; then
-  CADDY_CTR="$(docker ps --format '{{.Names}} {{.Image}}' | awk 'tolower($2) ~ /caddy/ {print $1; exit}')"
+  for c in $(docker ps --filter status=running --format '{{.Names}}' 2>/dev/null); do
+    img="$(docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null)"
+    [[ "${img,,}" == *caddy* ]] || continue
+    mode="$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c" 2>/dev/null)"
+    if [[ "$mode" == "host" ]] || docker port "$c" 2>/dev/null | grep -qE '^(443|80)/tcp'; then
+      CADDY_CTR="$c"; break
+    fi
+  done
 fi
 
 if [[ -n "$CADDY_CTR" ]]; then
