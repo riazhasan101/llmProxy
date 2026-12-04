@@ -39,9 +39,26 @@ function getAllowedCorsOrigins() {
   return new Set([...DEFAULT_DASHBOARD_ORIGINS, ...configuredOrigins]);
 }
 
+export function parseTrustProxy(raw: string | undefined): boolean | number | string {
+  const v = raw?.trim();
+  if (!v) return 'loopback, linklocal, uniquelocal';
+  if (v === 'false' || v === '0') return false;
+  if (v === 'true') return true;
+  if (/^\d+$/.test(v)) return Number(v);
+  return v;
+}
+
 export function createApp() {
   const app = express();
   const allowedCorsOrigins = getAllowedCorsOrigins();
+
+  // Behind a reverse proxy (Caddy/nginx in front of https://llm.rizotic.com)
+  // every request would otherwise appear to come from the proxy's IP, so the
+  // per-IP rate limiter would lump all users together. By default trust
+  // X-Forwarded-For only from loopback/private hops (a Docker-network proxy);
+  // a client hitting the public port directly can't spoof it. Override with
+  // TRUST_PROXY (express syntax: "false", a hop count, or a CIDR list).
+  app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
   // CSP intentionally disabled — the SPA bundles inline styles and the OG
   // image is loaded from the same origin; enabling helmet's default CSP
