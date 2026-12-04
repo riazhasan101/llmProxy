@@ -28,7 +28,24 @@ if [[ "$DOMAIN" == "none" || "$DOMAIN" == "off" ]]; then
   exit 0
 fi
 
-log() { echo "[domain] $*"; }
+# Also emitted as GitHub Actions annotations (the SSH action relays stdout), so
+# the outcome is visible on the run page / check-runs API without log access.
+log() { echo "[domain] $*"; echo "::notice title=domain::$*"; }
+
+diagnose() {
+  log "diag: docker containers: $(docker ps --format '{{.Names}}={{.Image}}' 2>/dev/null | tr '\n' ' ' | cut -c1-600)"
+  log "diag: host caddy binary: $(command -v caddy || echo none); /etc/caddy: $(ls /etc/caddy 2>/dev/null | tr '\n' ' ' || echo missing)"
+  local c
+  for c in $(docker ps --format '{{.Names}}' 2>/dev/null); do
+    local m
+    m="$(docker inspect -f '{{range .Mounts}}{{.Source}}:{{.Destination}} {{end}}' "$c" 2>/dev/null | tr ' ' '\n' | grep -iE 'caddy|:80$|:443$' | tr '\n' ' ')"
+    [[ -n "$m" ]] && log "diag: $c mounts: $m"
+    local p
+    p="$(docker port "$c" 2>/dev/null | grep -E '^(80|443)/' | tr '\n' ' ')"
+    [[ -n "$p" ]] && log "diag: $c publishes: $p"
+  done
+  log "diag: listening on :80/:443: $(ss -ltnp 2>/dev/null | grep -E ':(80|443) ' | awk '{print $4, $6}' | tr '\n' ' ' | cut -c1-400)"
+}
 
 site_block() {
   local upstream="$1"
@@ -69,13 +86,13 @@ apply_block() {
 
   if ! "${validate[@]}" >/tmp/rizoticllm-caddy-validate.log 2>&1; then
     log "WARN: Caddy rejected the new config — restoring backup"
-    sed -n '1,20p' /tmp/rizoticllm-caddy-validate.log
+    log "validate: $(head -c 400 /tmp/rizoticllm-caddy-validate.log | tr '\n' ' ')"
     cp -p "$backup" "$file"
     return 1
   fi
   if ! "${reload[@]}" >/tmp/rizoticllm-caddy-reload.log 2>&1; then
     log "WARN: Caddy reload failed — restoring backup and reloading the original"
-    sed -n '1,20p' /tmp/rizoticllm-caddy-reload.log
+    log "reload: $(head -c 400 /tmp/rizoticllm-caddy-reload.log | tr '\n' ' ')"
     cp -p "$backup" "$file"
     "${reload[@]}" >/dev/null 2>&1 || true
     return 1
@@ -108,6 +125,7 @@ if [[ -n "$CADDY_CTR" ]]; then
   fi
   if [[ -z "$SRC" || ! -f "$SRC" ]]; then
     log "WARN: could not locate the Caddyfile mounted into $CADDY_CTR — add deploy/Caddyfile.llm.rizotic.com by hand"
+    diagnose
     exit 0
   fi
 
@@ -140,4 +158,5 @@ if command -v caddy >/dev/null 2>&1 && [[ -f /etc/caddy/Caddyfile ]]; then
 fi
 
 log "WARN: no Caddy found on this host — add deploy/Caddyfile.llm.rizotic.com to your proxy by hand"
+diagnose
 exit 0
