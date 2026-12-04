@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/page-header'
+import { AccountSecurityCard } from '@/components/account-security-card'
 import { Copy, Check, Shield, Clock, XCircle, Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
 
 interface UserStatus {
@@ -165,6 +166,8 @@ export default function AccountPage({
       )}
 
       <div className={`space-y-4 ${embedded ? '' : 'max-w-2xl mx-auto'}`}>
+        {section === 'dashboard' && <AccountSecurityCard currentEmail={user.email} />}
+
         {section === 'dashboard' && (
           <div className="rounded-3xl border bg-card p-6">
             <div className="mb-4">

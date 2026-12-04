@@ -207,20 +207,12 @@ function AuthForm({ mode, onAuthed }: { mode: 'setup' | 'login' | 'signup'; onAu
                 <button
                   type="button"
                   className="mt-2 w-full text-sm text-muted-foreground hover:text-foreground"
-                  onClick={async () => {
-                    const emailPrompt = window.prompt('Enter your email for password reset:')
-                    if (!emailPrompt) return
-                    const newPass = window.prompt('Enter new password (min 8 chars):')
-                    if (!newPass) return
-                    try {
-                      await apiFetch('/api/auth/reset-password', {
-                        method: 'POST',
-                        body: JSON.stringify({ email: emailPrompt, newPassword: newPass }),
-                      })
-                      alert('Password reset successful. You can now log in.')
-                    } catch (e) {
-                      alert('Password reset failed: ' + (e as Error).message)
-                    }
+                  onClick={() => {
+                    alert(
+                      'For security, passwords can no longer be reset from this page.\n\n'
+                      + 'Ask the administrator to reset it. Admin: on the server run\n'
+                      + 'docker compose exec rizoticllm node server/dist/scripts/reset-password.js <your-email>',
+                    )
                   }}
                 >
                   Forgot password?

@@ -8,8 +8,9 @@ import {
   createSession,
   validateSession,
   deleteSession,
-  resetPassword,
   getUserStatus,
+  changePassword,
+  changeEmail,
 } from '../services/auth.js';
 
 export const authRouter = Router();
@@ -110,21 +111,90 @@ authRouter.post('/signup', (req: Request, res: Response) => {
   }
 });
 
-authRouter.post('/reset-password', (req: Request, res: Response) => {
-  const parsed = z.object({
-    email: z.string().email(),
-    newPassword: z.string().min(8),
-  }).safeParse(req.body);
+// Public password reset used to let ANYONE set a new password for any email
+// (incl. the admin) with no proof of ownership. It is disabled: change the
+// password while logged in, or reset it on the server with
+//   docker compose exec rizoticllm node server/dist/scripts/reset-password.js <email>
+authRouter.post('/reset-password', (_req: Request, res: Response) => {
+  res.status(403).json({
+    error: {
+      message: 'Password reset by email is disabled for security. Ask the administrator to reset it, '
+        + 'or (admin) run on the server: docker compose exec rizoticllm node server/dist/scripts/reset-password.js <email>',
+      type: 'reset_disabled',
+    },
+  });
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(200),
+});
+
+authRouter.post('/change-password', (req: Request, res: Response) => {
+  const token = bearer(req);
+  const session = validateSession(token);
+  if (!session) {
+    res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    return;
+  }
+  const parsed = changePasswordSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
     return;
   }
+  if (isLockedOut(session.email)) {
+    res.status(429).json({ error: { message: 'Too many failed attempts. Try again later.', type: 'rate_limit_error' } });
+    return;
+  }
   try {
-    resetPassword(parsed.data.email, parsed.data.newPassword);
+    changePassword(session.userId, parsed.data.currentPassword, parsed.data.newPassword, token);
+    clearFailures(session.email);
     res.json({ success: true });
   } catch (err: any) {
-    const status = err.code === 'user_not_found' ? 404 : 500;
-    res.status(status).json({ error: { message: err.message } });
+    if (err.code === 'bad_password') {
+      recordFailure(session.email);
+      res.status(400).json({ error: { message: err.message, type: 'bad_password' } });
+      return;
+    }
+    res.status(500).json({ error: { message: 'Could not change password' } });
+  }
+});
+
+const changeEmailSchema = z.object({
+  currentPassword: z.string().min(1),
+  newEmail: z.string().email('Enter a valid email address'),
+});
+
+authRouter.post('/change-email', (req: Request, res: Response) => {
+  const session = validateSession(bearer(req));
+  if (!session) {
+    res.status(401).json({ error: { message: 'Authentication required', type: 'authentication_error' } });
+    return;
+  }
+  const parsed = changeEmailSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
+    return;
+  }
+  if (isLockedOut(session.email)) {
+    res.status(429).json({ error: { message: 'Too many failed attempts. Try again later.', type: 'rate_limit_error' } });
+    return;
+  }
+  try {
+    const email = changeEmail(session.userId, parsed.data.currentPassword, parsed.data.newEmail);
+    clearFailures(session.email);
+    res.json({ success: true, email });
+  } catch (err: any) {
+    if (err.code === 'bad_password') {
+      recordFailure(session.email);
+      res.status(400).json({ error: { message: err.message, type: 'bad_password' } });
+      return;
+    }
+    if (err.code === 'email_taken') {
+      res.status(409).json({ error: { message: err.message, type: 'email_taken' } });
+      return;
+    }
+    res.status(500).json({ error: { message: 'Could not change email' } });
   }
 });
 

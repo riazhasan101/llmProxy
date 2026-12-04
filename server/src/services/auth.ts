@@ -177,6 +177,53 @@ export function resetPassword(email: string, newPassword: string): void {
     .run(hashPassword(newPassword), normalized);
 }
 
+/** Drop every session of a user except (optionally) the one still in use. */
+export function revokeOtherSessions(userId: number, keepToken?: string | null): void {
+  const db = getDb();
+  if (keepToken) {
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(userId, sha256(keepToken));
+  } else {
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+}
+
+/**
+ * Change a logged-in user's password. Requires the current password so a
+ * stolen/left-open session can't silently lock the owner out. Signs out all
+ * other sessions.
+ */
+export function changePassword(userId: number, currentPassword: string, newPassword: string, keepToken?: string | null): void {
+  const db = getDb();
+  const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash: string } | undefined;
+  if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+    const err = new Error('Current password is incorrect') as any;
+    err.code = 'bad_password';
+    throw err;
+  }
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), userId);
+  revokeOtherSessions(userId, keepToken);
+}
+
+/** Change a logged-in user's login email (current password required). */
+export function changeEmail(userId: number, currentPassword: string, newEmail: string): string {
+  const db = getDb();
+  const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash: string } | undefined;
+  if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+    const err = new Error('Current password is incorrect') as any;
+    err.code = 'bad_password';
+    throw err;
+  }
+  const normalized = normalizeEmail(newEmail);
+  const taken = db.prepare('SELECT id FROM users WHERE email = ? AND id != ?').get(normalized, userId);
+  if (taken) {
+    const err = new Error('That email is already used by another account') as any;
+    err.code = 'email_taken';
+    throw err;
+  }
+  db.prepare('UPDATE users SET email = ? WHERE id = ?').run(normalized, userId);
+  return normalized;
+}
+
 /** Resolve a personal API token to the owning user, or null. */
 export function resolvePersonalToken(token: string): SessionUser | null {
   const db = getDb();
