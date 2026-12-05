@@ -37,4 +37,19 @@ jobs:
             cd "$APP_DIR"
             export GIT_SSH_COMMAND="ssh -i /root/.ssh/github_deploy_rizoticllm -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
             git remote set-url origin git@github.com:riazhasan101/llmProxy.git || true
+            # Post-mortem before restarting anything: why was the app down?
+            # Emitted as annotations (public repo → secrets/emails are masked).
+            note() { echo "::notice title=pre-deploy::$*"; }
+            mask() { sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<email>/g; s/[A-Za-z0-9_-]{24,}/<redacted>/g' | tr '\n' ' ' | cut -c1-900; }
+            note "uptime: $(uptime | mask)"
+            note "memory: $(free -m | awk 'NR<=3' | mask)"
+            note "containers: $(docker ps -a --format '{{.Names}}={{.Status}}' | mask)"
+            for c in $(docker ps -a --format '{{.Names}}' | grep -iE 'rizotic|jikir' || true); do
+              note "$c state: $(docker inspect -f 'status={{.State.Status}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} restarts={{.RestartCount}} finished={{.State.FinishedAt}} err={{.State.Error}}' "$c" | mask)"
+            done
+            note "kernel oom: $( (journalctl -k --since '-24h' 2>/dev/null || dmesg 2>/dev/null) | grep -iE 'out of memory|oom-kill|killed process' | tail -5 | mask)"
+            RZ="$(docker ps -a --format '{{.Names}}' | grep -iE 'rizotic' | head -1 || true)"
+            if [[ -n "$RZ" ]]; then
+              note "$RZ last log lines: $(docker logs --tail 25 "$RZ" 2>&1 | grep -viE 'GET /|POST /' | tail -12 | mask)"
+            fi
             bash deploy/deploy.sh
