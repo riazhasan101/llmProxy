@@ -11,6 +11,7 @@ import { runImageGeneration, ImagesError } from '../services/images.js';
 import { getDb } from '../db/index.js';
 import { contentToString, messageHasImage, normalizeOutboundContent } from '../lib/content.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
+import { estimatePromptTokens } from '../lib/token-estimate.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
 import { authenticateProxyRequest, checkUserLimits, incrementUserTokenUsage } from '../lib/proxy-auth.js';
@@ -418,6 +419,45 @@ export function failoverCooldownMs(
   } as any);
 }
 
+// Upstream says the model is gone for good (retired/removed/deprecated).
+// Cooling it down for a few minutes just repeats the same failed hop on every
+// later request, so switch the model off; an admin can re-enable it.
+export function isModelGoneError(err: any): boolean {
+  const msg = (err?.message ?? '').toLowerCase();
+  return msg.includes('api error 410')
+    || msg.includes('was retired') || msg.includes('has been retired')
+    || msg.includes('no longer available') || msg.includes('no longer supported')
+    || msg.includes('has been deprecated') || msg.includes('decommissioned')
+    || /is not available on [a-z]+ cloud/.test(msg);
+}
+
+/**
+ * Side effects of a retryable failure: cool the model+key down, and
+ *  - payment (402) or rejected-key (401/403) errors are about the KEY, so
+ *    cool down every model on that key at once instead of failing over one
+ *    model at a time;
+ *  - a model the provider retired is disabled permanently.
+ */
+export function applyFailoverPenalty(
+  err: any,
+  route: { platform: string; modelId: string; keyId: number; modelDbId: number; rpdLimit?: number | null; tpdLimit?: number | null },
+): void {
+  const ms = failoverCooldownMs(err, route);
+  setCooldown(route.platform, route.modelId, route.keyId, ms);
+  try {
+    if (isPaymentRequiredError(err) || isUpstreamAuthError(err)) {
+      const models = getDb().prepare('SELECT model_id FROM models WHERE platform = ? AND enabled = 1')
+        .all(route.platform) as { model_id: string }[];
+      for (const m of models) setCooldown(route.platform, m.model_id, route.keyId, ms);
+    } else if (isModelGoneError(err)) {
+      const changed = getDb().prepare('UPDATE models SET enabled = 0 WHERE id = ? AND enabled = 1').run(route.modelDbId).changes;
+      if (changed) console.warn(`[Proxy] Disabled ${route.platform}/${route.modelId}: provider says it is gone (${sanitizeProviderErrorMessage(err?.message).slice(0, 120)})`);
+    }
+  } catch (e) {
+    console.warn('[Proxy] failover penalty bookkeeping failed:', (e as Error).message);
+  }
+}
+
 /** Client-facing text for "every route failed", without blaming the caller's key. */
 export function describeExhaustedError(attempts: number, lastError: any): string {
   const last = sanitizeProviderErrorMessage(lastError?.message);
@@ -690,10 +730,8 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // Non-streaming requests reconcile against the provider's real `usage` block
   // (see line ~340). Streaming will drift from real consumption — accepted
   // tradeoff because per-request usage isn't always returned mid-stream.
-  const estimatedInputTokens = messages.reduce((sum, m) => {
-    const text = contentToString(m.content);
-    return sum + Math.ceil(text.length / 4);
-  }, 0);
+  // Includes tool definitions and prior tool calls (see lib/token-estimate).
+  const estimatedInputTokens = estimatePromptTokens(messages, tools);
 
   // Image requests must route to a vision-capable model. Reject up front with a
   // clear message when none is enabled, rather than silently dropping the image
@@ -1105,7 +1143,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // Put this model+key on cooldown and try the next one
         const skipId = `${route.platform}:${route.modelId}:${route.keyId}`;
         skipKeys.add(skipId);
-        setCooldown(route.platform, route.modelId, route.keyId, failoverCooldownMs(err, route));
+        applyFailoverPenalty(err, route);
         recordRateLimitHit(route.modelDbId);
         lastError = err;
         console.log(`[Proxy] ${safeError.slice(0, 60)} from ${route.displayName}, falling back (attempt ${attempt + 1}/${MAX_RETRIES})`);

@@ -14,10 +14,11 @@ import { contentToString } from '../lib/content.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { estimatePromptTokens } from '../lib/token-estimate.js';
 import { authenticateProxyRequest, checkUserLimits } from '../lib/proxy-auth.js';
 import {
   isRetryableError,
-  failoverCooldownMs,
+  applyFailoverPenalty,
   describeExhaustedError,
   isPaymentRequiredError,
   getStickyModel,
@@ -326,10 +327,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
     parallel_tool_calls: reqData.parallel_tool_calls ?? undefined,
   };
 
-  const estimatedInputTokens = messages.reduce(
-    (sum, m) => sum + Math.ceil(contentToString(m.content).length / 4),
-    0,
-  );
+  const estimatedInputTokens = estimatePromptTokens(messages, tools);
   const estimatedTotal = estimatedInputTokens + (reqData.max_output_tokens ?? 1000);
   // Optional client-managed session affinity (mirrors /chat/completions).
   const rawSessionId = req.headers['x-session-id'];
@@ -670,7 +668,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
 
       if (isRetryableError(err)) {
         skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
-        setCooldown(route.platform, route.modelId, route.keyId, failoverCooldownMs(err, route));
+        applyFailoverPenalty(err, route);
         recordRateLimitHit(route.modelDbId);
         lastError = err;
         continue;
