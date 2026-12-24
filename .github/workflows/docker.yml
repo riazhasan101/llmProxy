@@ -88,6 +88,8 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: [build]
+    outputs:
+      tag: ${{ steps.deploy-tag.outputs.tag }}
     steps:
       - name: Download digests
         uses: actions/download-artifact@v4
@@ -125,3 +127,19 @@ jobs:
 
       - name: Inspect image
         run: docker buildx imagetools inspect "${IMAGE}:${{ steps.meta.outputs.version }}"
+
+      - name: Tag to deploy
+        id: deploy-tag
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [merge]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      tag: ${{ needs.merge.outputs.tag }}
+    secrets: inherit

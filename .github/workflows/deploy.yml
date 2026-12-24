@@ -1,9 +1,23 @@
 name: Deploy RizoticLLM to Ubuntu
 
+# Runs after docker.yml has pushed the image. The server only pulls and runs
+# it. Start it by hand with an older sha-<commit> tag to roll back.
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to run, for example sha-96b0787
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
 
 concurrency:
   group: deploy-rizoticllm-production
@@ -11,45 +25,35 @@ concurrency:
 
 jobs:
   deploy:
-    name: SSH deploy (Docker Compose)
+    name: Pull image and restart
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
-      - name: Deploy over SSH
-        uses: appleboy/ssh-action@v1.2.0
-        env:
-          APP_DIR: ${{ secrets.DEPLOY_PATH }}
+      - uses: actions/checkout@v4
+
+      - name: Copy the compose file and rollout script
+        uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: ${{ secrets.DEPLOY_PORT }}
-          script_stop: true
-          command_timeout: 40m
-          envs: APP_DIR
-          script: |
-            set -euo pipefail
-            APP_DIR="${APP_DIR:-/opt/apps/rizoticllm}"
-            if [[ ! -d "$APP_DIR/.git" ]]; then
-              echo "App not bootstrapped at $APP_DIR — run deploy/bootstrap-once.sh first."
-              exit 1
-            fi
-            cd "$APP_DIR"
-            export GIT_SSH_COMMAND="ssh -i /root/.ssh/github_deploy_rizoticllm -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-            git remote set-url origin git@github.com:riazhasan101/llmProxy.git || true
-            # Post-mortem before restarting anything: why was the app down?
-            # Emitted as annotations (public repo → secrets/emails are masked).
-            note() { echo "::notice title=pre-deploy::$*"; }
-            mask() { sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<email>/g; s/[A-Za-z0-9_-]{24,}/<redacted>/g' | tr '\n' ' ' | cut -c1-900; }
-            note "uptime: $(uptime | mask)"
-            note "memory: $(free -m | awk 'NR<=3' | mask)"
-            note "containers: $(docker ps -a --format '{{.Names}}={{.Status}}' | mask)"
-            for c in $(docker ps -a --format '{{.Names}}' | grep -iE 'rizotic|jikir' || true); do
-              note "$c state: $(docker inspect -f 'status={{.State.Status}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} restarts={{.RestartCount}} finished={{.State.FinishedAt}} err={{.State.Error}}' "$c" | mask)"
-            done
-            note "kernel oom: $( (journalctl -k --since '-24h' 2>/dev/null || dmesg 2>/dev/null) | grep -iE 'out of memory|oom-kill|killed process' | tail -5 | mask)"
-            RZ="$(docker ps -a --format '{{.Names}}' | grep -iE 'rizotic' | head -1 || true)"
-            if [[ -n "$RZ" ]]; then
-              note "$RZ last log lines: $(docker logs --tail 25 "$RZ" 2>&1 | grep -viE 'GET /|POST /' | tail -12 | mask)"
-            fi
-            bash deploy/deploy.sh
+          source: deploy/stack/compose.yml,deploy/stack/rollout.sh
+          target: /opt/stacks/rizoticllm/.incoming
+          strip_components: 2
+          overwrite: true
+
+      - name: Roll out
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          TAG: ${{ inputs.tag }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT }}
+          command_timeout: 15m
+          envs: TAG,GHCR_USER,GHCR_TOKEN
+          script: bash /opt/stacks/rizoticllm/.incoming/rollout.sh

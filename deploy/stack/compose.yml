@@ -1,0 +1,44 @@
+# Image-only production stack. CI replaces __TAG__ with sha-<commit> and
+# installs this file as /opt/stacks/rizoticllm/compose.yml, next to .env.
+# No source code and no build on the server.
+#
+# The project, volume and port match the old source-based deploy on purpose, so
+# the first rollout takes over the existing container and its data.
+name: rizoticllm
+
+services:
+  rizoticllm:
+    image: ghcr.io/riazhasan101/rizoticllm:__TAG__
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: "3005"
+      HOST: "0.0.0.0"
+    ports:
+      - "${HOST_BIND:-0.0.0.0}:${RIZOTICLLM_HTTP_PORT:-8082}:3005"
+    volumes:
+      - rizoticllm-data:/app/server/data
+    networks:
+      - rizoticllm-net
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3005/api/ping').then((res) => { if (!res.ok) process.exit(1); }).catch(() => process.exit(1));"
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  rizoticllm-data:
+    name: llmproxy_llmproxy-data
+
+networks:
+  rizoticllm-net:
+    driver: bridge

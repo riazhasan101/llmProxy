@@ -1,3 +1,20 @@
+# Production deploy: image only
+
+Push to `main` → `docker.yml` builds the image and pushes it to GHCR → `deploy.yml`
+copies `deploy/stack/compose.yml` to the server, pulls `sha-<commit>` and restarts.
+If the new version is unhealthy, the previous one is started again.
+
+The server keeps `/opt/stacks/rizoticllm/compose.yml` and `.env`, with no source code.
+`.env` must exist there before the first deploy. `DEPLOY_PATH` is no longer used.
+
+Roll back by hand: Actions → "Deploy RizoticLLM to Ubuntu" → Run workflow → an older
+`sha-<commit>` tag.
+
+`deploy.sh`, `bootstrap-once.sh` and `docker-compose.prod.yml` belong to the old
+source-based deploy described below. Do not run them once the new one is live.
+
+---
+
 # GitHub Actions secrets (same names as Jikir / Quorum)
 
 # Already set on repo (via CLI): DEPLOY_HOST, DEPLOY_USER, DEPLOY_PORT, DEPLOY_PATH
