@@ -22,6 +22,11 @@ const TABS: { id: Tab; label: string; icon: typeof Key }[] = [
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
 ]
 
+/** Opened from the sign-up notice: bring User Management into view. */
+function scrollIfLinked(el: HTMLElement | null) {
+  if (el && window.location.hash === '#user-management') el.scrollIntoView()
+}
+
 export default function SettingsPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -105,7 +110,7 @@ export default function SettingsPage() {
           <>
             <AccountPage embedded section="dashboard" />
             {isAdmin && (
-              <div className="pt-2 border-t">
+              <div id="user-management" ref={scrollIfLinked} className="pt-2 border-t">
                 <h2 className="text-sm font-medium mb-1">User Management</h2>
                 <p className="text-xs text-muted-foreground mb-4">
                   Approve users and assign provider keys for their email (admin only).
