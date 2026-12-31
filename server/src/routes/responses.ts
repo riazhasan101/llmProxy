@@ -19,6 +19,7 @@ import { authenticateProxyRequest, checkUserLimits } from '../lib/proxy-auth.js'
 import {
   isRetryableError,
   applyFailoverPenalty,
+  isTimeoutError,
   describeExhaustedError,
   isPaymentRequiredError,
   getStickyModel,
@@ -365,7 +366,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     let route: RouteResult;
     try {
-      route = routeRequest(estimatedTotal, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, false, wantsTools, scopeUserId);
+      route = routeRequest(estimatedTotal, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, false, wantsTools, scopeUserId, undefined, true);
     } catch (err: any) {
       const status = lastError ? 429 : (err.status ?? 503);
       const message = lastError
@@ -668,6 +669,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
 
       if (isRetryableError(err)) {
         skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
+        if (isTimeoutError(err)) skipKeys.add(`${route.platform}:*`);
         applyFailoverPenalty(err, route);
         recordRateLimitHit(route.modelDbId);
         lastError = err;

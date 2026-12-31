@@ -72,7 +72,6 @@ describe('intelligence tier audit (migrateModelsV17)', () => {
 
   it('leaves models with no published AA Index at their seeded tier', () => {
     expect(tier('ollama', 'cogito-2.1:671b')).toBe('Frontier');
-    expect(tier('openrouter', 'poolside/laguna-s-2.1:free')).toBe('Large');
   });
 
   it('keeps genuine frontier models at Frontier', () => {

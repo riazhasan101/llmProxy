@@ -7,6 +7,10 @@ import type {
   Platform,
 } from '@rizoticllm/shared/types.js';
 
+// Thinking models (Gemini 3.x Flash, GLM) regularly need more than the old 15s
+// before the first byte of a non-streamed answer, and were being cut off.
+export const CHAT_TIMEOUT_MS = 45_000;
+
 export interface CompletionOptions {
   model?: string;
   temperature?: number;
@@ -45,7 +49,7 @@ export abstract class BaseProvider {
   protected async fetchWithTimeout(
     url: string,
     init: RequestInit,
-    timeoutMs = 15000,
+    timeoutMs = CHAT_TIMEOUT_MS,
   ): Promise<Response> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);

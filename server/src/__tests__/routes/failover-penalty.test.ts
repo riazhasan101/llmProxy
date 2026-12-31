@@ -31,6 +31,15 @@ describe('failover penalties', () => {
     expect(isModelGoneError(new Error('Groq API error 429: Rate limit reached'))).toBe(false);
   });
 
+  it('switches off only the one model when it leaves the free plan', () => {
+    const db = getDb();
+    const [m, other] = db.prepare("SELECT id, model_id FROM models WHERE platform='cohere' AND enabled=1").all() as any[];
+    applyFailoverPenalty(new Error("Inferbase API error 402: Free plan limit: the 10-day trial on Inferbase's own models has ended."), { platform: 'cohere', modelId: m.model_id, keyId: 5, modelDbId: m.id });
+    expect((db.prepare('SELECT enabled FROM models WHERE id=?').get(m.id) as any).enabled).toBe(0);
+    expect(isOnCooldown('cohere', other.model_id, 5)).toBe(false);
+    expect(isModelGoneError(new Error('OpenRouter API error 404: This model is unavailable for free. The paid version is available now'))).toBe(true);
+  });
+
   it('disables a retired model permanently', () => {
     const db = getDb();
     const m = db.prepare("SELECT id, model_id FROM models WHERE platform='groq' AND enabled=1 LIMIT 1").get() as any;

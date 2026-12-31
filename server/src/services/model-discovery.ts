@@ -8,8 +8,7 @@ import { decrypt } from '../lib/crypto.js';
 //
 // The curated seeds and the FreeLLMAPI catalog only list models someone has
 // hand-checked. Several providers, though, make their WHOLE catalog free on the
-// free tier (Groq, Cerebras, Mistral "Experiment", SambaNova, NVIDIA NIM,
-// GitHub Models), and aggregators tag free routes (OpenRouter/Kilo/Routeway
+// free tier (Groq, Mistral "Experiment", SambaNova, NVIDIA NIM), and aggregators tag free routes (OpenRouter/Kilo/Routeway
 // ":free", or $0 pricing). For every platform the admin has an enabled key for,
 // this lists the provider's live models and ADDS the free chat ones.
 //
@@ -21,8 +20,6 @@ import { decrypt } from '../lib/crypto.js';
 type Rule = {
   /** Keep only models matching this test (after the global non-chat filter). */
   free: (m: RawModel) => boolean;
-  /** Custom listing URL (GitHub publishes its catalog elsewhere). */
-  listUrl?: string;
   max: number;
 };
 
@@ -40,19 +37,18 @@ const ZERO_PRICED = (m: RawModel) => {
 
 export const DISCOVERY_RULES: Record<string, Rule> = {
   groq: { free: ALL, max: 40 },
-  cerebras: { free: ALL, max: 20 },
   mistral: { free: ALL, max: 40 },
   sambanova: { free: ALL, max: 30 },
   nvidia: { free: ALL, max: 80 },
-  github: { free: ALL, listUrl: 'https://models.github.ai/catalog/models', max: 60 },
   openrouter: { free: ZERO_PRICED, max: 80 },
   kilo: { free: FREE_SUFFIX, max: 40 },
   routeway: { free: FREE_SUFFIX, max: 40 },
+  opencode: { free: m => m.id.endsWith('-free'), max: 20 },
   bazaarlink: { free: FREE_SUFFIX, max: 40 },
 };
 
 // Embeddings, speech, image, safety/guard and rerankers are not chat models.
-const NON_CHAT = /(embed|whisper|tts|speech|audio|transcri|guard|safety|moderation|rerank|retriev|reward|dall-?e|flux|stable-diffusion|sdxl|image-gen|imagen|ocr|parse|clip\b|bge-|e5-|nv-embed|playai|orpheus|deplot|kosmos|vila|neva|paligemma|-base$|nemoretriever|cosmos|riva|canary|parakeet|fuyu)/i;
+const NON_CHAT = /(embed|whisper|tts|speech|audio|transcri|guard|safety|moderation|rerank|retriev|reward|dall-?e|flux|stable-diffusion|sdxl|image-gen|imagen|ocr|parse|clip\b|bge-|e5-|nv-embed|playai|orpheus|deplot|kosmos|vila|neva|paligemma|-base$|nemoretriever|cosmos|riva|canary|parakeet|fuyu|lyria)/i;
 
 function sizeLabel(id: string): string {
   const m = id.toLowerCase().match(/(\d+(?:\.\d+)?)b\b/g);
@@ -162,15 +158,6 @@ export function applyDiscovered(db: Database.Database, platform: string, models:
 }
 
 async function listFor(platform: string, apiKey: string): Promise<unknown> {
-  const rule = DISCOVERY_RULES[platform];
-  if (rule.listUrl) {
-    const res = await fetch(rule.listUrl, {
-      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  }
   const provider = getProvider(platform as any);
   if (!(provider instanceof OpenAICompatProvider)) throw new Error('provider cannot list models');
   return provider.listModels(apiKey);

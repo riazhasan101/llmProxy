@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import Database from 'better-sqlite3';
 import { initDb } from '../../db/index.js';
 
@@ -81,25 +84,16 @@ describe('Migration idempotency', () => {
       SELECT model_id FROM models WHERE platform = 'openrouter' ORDER BY model_id
     `).all() as { model_id: string }[];
     expect(live.map(r => r.model_id)).toEqual([
-      'cohere/north-mini-code:free',
       'google/gemma-4-26b-a4b-it:free',
       'google/gemma-4-31b-it:free',
-      'inclusionai/ling-3.0-tiny:free',
-      'nvidia/nemotron-3-nano-30b-a3b:free',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-      'nvidia/nemotron-3-super-120b-a12b:free',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
-      'nvidia/nemotron-nano-12b-v2-vl:free',
-      'nvidia/nemotron-nano-9b-v2:free',
-      'openai/gpt-oss-20b:free',
       'openrouter/free',
-      'poolside/laguna-s-2.1:free',
-      'poolside/laguna-xs-2.1:free',
     ]);
 
     const vision = db.prepare(`
       SELECT supports_vision FROM models
-       WHERE platform = 'openrouter' AND model_id = 'nvidia/nemotron-nano-12b-v2-vl:free'
+       WHERE platform = 'openrouter' AND model_id = 'google/gemma-4-31b-it:free'
     `).get() as { supports_vision: number };
     expect(vision.supports_vision).toBe(1);
   });
@@ -180,7 +174,7 @@ describe('Migration idempotency', () => {
     ]);
   });
 
-  it('V14: cerebras deprecation disables qwen-3-235b and llama3.1-8b but keeps gpt-oss-120b enabled', () => {
+  it('V24: Cerebras models are all off since its free tier ended', () => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);
     const db = initDb(':memory:');
 
@@ -192,10 +186,45 @@ describe('Migration idempotency', () => {
     `).all() as { model_id: string; enabled: number }[];
 
     expect(rows).toEqual([
-      { model_id: 'gpt-oss-120b',                    enabled: 1 },
+      { model_id: 'gpt-oss-120b',                    enabled: 0 },
       { model_id: 'llama3.1-8b',                     enabled: 0 },
       { model_id: 'qwen-3-235b-a22b-instruct-2507',  enabled: 0 },
     ]);
+  });
+
+  it('V24: models that stopped being free stay off across restarts', () => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    const tmpPath = path.join(os.tmpdir(), `v24-${Date.now()}.db`);
+    initDb(tmpPath).close();
+    const db = initDb(tmpPath);
+    const on = db.prepare(`
+      SELECT platform || '/' || model_id AS m FROM models WHERE enabled = 1 AND (
+        platform IN ('github', 'cerebras')
+        OR model_id IN ('llama-3.3-70b-versatile', 'groq/compound', 'gemini-2.5-flash', 'codestral-latest') AND platform IN ('groq', 'google', 'llm7'))
+    `).all();
+    expect(on).toEqual([]);
+    // Still-free models on the same platforms are untouched.
+    expect(db.prepare("SELECT enabled FROM models WHERE platform='groq' AND model_id='openai/gpt-oss-120b'").get()).toEqual({ enabled: 1 });
+    db.close();
+    fs.rmSync(tmpPath, { force: true });
+  });
+
+  it('switches an install to best-model-first once, then respects later choices', () => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    const tmpPath = path.join(os.tmpdir(), `quality-${Date.now()}.db`);
+    const strategy = (d: Database.Database) => (d.prepare("SELECT value FROM settings WHERE key='routing_strategy'").get() as { value: string }).value;
+    let db = initDb(tmpPath);
+    db.prepare("UPDATE settings SET value='reliable' WHERE key='routing_strategy'").run();
+    db.prepare("DELETE FROM settings WHERE key='quality_first_applied'").run();
+    db.close();
+    db = initDb(tmpPath);
+    expect(strategy(db)).toBe('quality');
+    db.prepare("UPDATE settings SET value='fastest' WHERE key='routing_strategy'").run();
+    db.close();
+    db = initDb(tmpPath);
+    expect(strategy(db)).toBe('fastest');
+    db.close();
+    fs.rmSync(tmpPath, { force: true });
   });
 
   it('all enabled catalog platforms have a registered provider', async () => {
