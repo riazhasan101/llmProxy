@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, type FC, type CSSProperties } from 'react'
-import { Menu, Plus, MessageSquare, Trash2, Settings, ChevronLeft, LogOut, User, Image as ImageIcon, Download } from 'lucide-react'
+import { Menu, Plus, MessageSquare, Trash2, Settings, ChevronLeft, LogOut, User, Image as ImageIcon, Download, Smartphone } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -7,6 +7,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Markdown } from '@/components/markdown'
 import { useNavigate } from 'react-router-dom'
 import { isImageGenerationIntent } from '@/lib/image-intent'
+import { useInstallApp } from '@/lib/install-app'
+
+const isWide = () => window.matchMedia('(min-width: 768px)').matches
 
 interface ChatMeta {
   platform?: string
@@ -91,7 +94,8 @@ function persistSessions(userId: number | string | null | undefined, sessions: C
 
 const ChatPage: FC = () => {
   const navigate = useNavigate()
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true)
+  const installApp = useInstallApp()
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(isWide)
   const [sessions, setSessions] = useState<ChatSession[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [sessionsReady, setSessionsReady] = useState(false)
@@ -197,7 +201,8 @@ const ChatPage: FC = () => {
     setSessions((prev: ChatSession[]) => [newSession, ...prev])
     setActiveSessionId(id)
     setMessages([])
-    setTimeout(() => inputRef.current?.focus(), 0)
+    if (isWide()) setTimeout(() => inputRef.current?.focus(), 0)
+    else setSidebarOpen(false)
   }, [])
 
   const deleteSession = useCallback((e: React.MouseEvent, sessionId: string) => {
@@ -337,7 +342,7 @@ const ChatPage: FC = () => {
       setMessages([...next, { role: 'assistant', content: `Error: ${msg}` }])
     } finally {
       setLoading(false)
-      setTimeout(() => inputRef.current?.focus(), 0)
+      if (isWide()) setTimeout(() => inputRef.current?.focus(), 0)
     }
   }
 
@@ -357,7 +362,11 @@ const ChatPage: FC = () => {
 
   return (
     <div className="flex h-dvh max-h-dvh overflow-hidden">
-      <div className={`flex h-full min-h-0 flex-col border-r bg-background transition-all duration-200 ${sidebarOpen ? 'w-[260px]' : 'w-0'} overflow-hidden`}>
+      {/* On a phone the sidebar slides over the chat; tapping outside closes it. */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={() => setSidebarOpen(false)} />
+      )}
+      <div className={`fixed inset-y-0 left-0 z-50 flex h-full min-h-0 shrink-0 flex-col bg-background transition-all duration-200 md:static md:z-auto ${sidebarOpen ? 'w-[280px] border-r md:w-[260px]' : 'w-0'} overflow-hidden`}>
         {sidebarOpen && (
           <>
             <div className="shrink-0 p-3">
@@ -375,7 +384,7 @@ const ChatPage: FC = () => {
                   {sessions.map((s: ChatSession) => (
                     <button
                       key={s.id}
-                      onClick={() => switchToSession(s.id)}
+                      onClick={() => { switchToSession(s.id); if (!isWide()) setSidebarOpen(false) }}
                       className={`w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm transition-colors group ${
                         activeSessionId === s.id ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
                       }`}
@@ -384,7 +393,8 @@ const ChatPage: FC = () => {
                       <span className="flex-1 truncate text-left">{s.title}</span>
                       <button
                         onClick={(e) => deleteSession(e, s.id)}
-                        className="opacity-0 group-hover:opacity-100 p-1 hover:text-destructive transition-opacity"
+                        aria-label="Delete chat"
+                        className="opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 p-1 hover:text-destructive transition-opacity"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -407,6 +417,12 @@ const ChatPage: FC = () => {
                 <ImageIcon className="size-4" />
                 Image Generator
               </Button>
+              {installApp && (
+                <Button variant="ghost" className="w-full justify-start gap-2 text-sm" onClick={installApp}>
+                  <Smartphone className="size-4" />
+                  Install app
+                </Button>
+              )}
               <Button variant="ghost" className="w-full justify-start gap-2 text-sm text-destructive hover:text-destructive" onClick={() => { apiFetch('/api/auth/logout', { method: 'POST' }).then(() => window.location.reload()) }}>
                 <LogOut className="size-4" />
                 Sign out
@@ -423,7 +439,7 @@ const ChatPage: FC = () => {
           </Button>
 
           <Select value={selectedModel} onValueChange={(v) => setSelectedModel(v ?? 'auto')}>
-            <SelectTrigger className="w-[220px]">
+            <SelectTrigger className="w-[220px] min-w-0">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -537,7 +553,7 @@ const ChatPage: FC = () => {
                 onKeyDown={onKeyDown}
                 placeholder={composerMode === 'image' ? 'Describe the image to generate…' : 'Message…'}
                 rows={1}
-                className="min-h-[24px] max-h-[160px] flex-1 resize-none overflow-y-auto bg-transparent text-sm focus:outline-none placeholder:text-muted-foreground"
+                className="min-h-[24px] max-h-[160px] flex-1 resize-none min-w-0 overflow-y-auto bg-transparent text-base md:text-sm focus:outline-none placeholder:text-muted-foreground"
                 style={textareaStyle}
                 onInput={(e) => {
                   const el = e.target as HTMLTextAreaElement

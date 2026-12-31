@@ -151,6 +151,9 @@
         font-family: var(--font-mono);
         font-feature-settings: 'ss02', 'ss03';
     }
+    .disclosure[open] > summary > .disclosure-arrow {
+        transform: rotate(180deg);
+    }
     /* Tabular numerals on any element that opts in */
     .tabular-nums {
         font-variant-numeric: tabular-nums;

@@ -3,7 +3,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { KeyRound, Mail, Eye, EyeOff } from 'lucide-react'
+import { KeyRound, Lock, Mail, Eye, EyeOff } from 'lucide-react'
+import { Disclosure } from '@/components/disclosure'
 import { TwoFactorSection } from '@/components/two-factor-section'
 
 type Msg = { kind: 'ok' | 'err'; text: string } | null
@@ -104,14 +105,16 @@ export function AccountSecurityCard({ currentEmail }: { currentEmail: string }) 
   }
 
   return (
-    <div id="security" className="rounded-3xl border bg-card p-6 space-y-6">
-      <div>
-        <p className="text-sm font-medium">Login & security</p>
-        <p className="text-xs text-muted-foreground">Signed in as {currentEmail}</p>
-      </div>
-
+    <Disclosure
+      id="security"
+      className="rounded-3xl border bg-card px-6 py-2"
+      icon={<Lock className="size-4 shrink-0" />}
+      title="Login & security"
+      hint={`Signed in as ${currentEmail}`}
+    >
+      <div className="divide-y border-t">
+      <Disclosure icon={<KeyRound className="size-4 shrink-0" />} title="Change password">
       <form onSubmit={submitPassword} className="space-y-2" noValidate>
-        <p className="flex items-center gap-1.5 text-xs font-medium"><KeyRound className="size-3.5" /> Change password</p>
         <input type="text" name="username" autoComplete="username" defaultValue={currentEmail} hidden readOnly />
         <Input ref={curRef} name="currentPassword" type={showPw ? 'text' : 'password'} autoComplete="current-password" placeholder="Current password" />
         <Input ref={newRef} name="newPassword" type={showPw ? 'text' : 'password'} autoComplete="new-password" placeholder="New password (min 8 characters)" />
@@ -125,9 +128,10 @@ export function AccountSecurityCard({ currentEmail }: { currentEmail: string }) 
           {pwBusy ? 'Saving…' : 'Change password'}
         </Button>
       </form>
+      </Disclosure>
 
+      <Disclosure icon={<Mail className="size-4 shrink-0" />} title="Change email">
       <form onSubmit={submitEmail} className="space-y-2" noValidate>
-        <p className="flex items-center gap-1.5 text-xs font-medium"><Mail className="size-3.5" /> Change email</p>
         <Input name="newEmail" type="email" autoComplete="off" placeholder="New email" />
         <Input name="currentPassword" type="password" autoComplete="current-password" placeholder="Current password" />
         <Feedback msg={emailMsg} />
@@ -135,8 +139,10 @@ export function AccountSecurityCard({ currentEmail }: { currentEmail: string }) 
           {emailBusy ? 'Saving…' : 'Change email'}
         </Button>
       </form>
+      </Disclosure>
 
       <TwoFactorSection />
-    </div>
+      </div>
+    </Disclosure>
   )
 }
