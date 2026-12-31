@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
+import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { validateSession, generatePersonalToken, blockIdentity } from '../services/auth.js';
+import { validateSession, generatePersonalToken, blockIdentity, createUser } from '../services/auth.js';
 import { emailService } from '../services/email.js';
 import { requireAdmin } from '../middleware/requireAdmin.js';
 
@@ -60,6 +61,58 @@ adminRouter.get('/users', (req: Request, res: Response) => {
   `).all();
 
   res.json({ users });
+});
+
+const limitSchema = z.number().int().min(-1, 'Limits must be -1 (unlimited) or higher');
+
+const createUserSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  email: z.string().trim().email('A valid email is required'),
+  mobile: z.string().trim().max(30).optional()
+    .refine(m => !m || m.length >= 6, 'Mobile number must be at least 6 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(200),
+  rpm_limit: limitSchema.default(60),
+  rpd_limit: limitSchema.default(1000),
+  monthly_token_budget: limitSchema.default(1000000),
+});
+
+/** Create an account directly. It is approved at once, so the user can sign in. */
+adminRouter.post('/users', (req: Request, res: Response) => {
+  const parsed = createUserSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
+    return;
+  }
+  const { name, email, mobile, password, rpm_limit, rpd_limit, monthly_token_budget } = parsed.data;
+
+  try {
+    const db = getDb();
+    const user = db.transaction(() => {
+      const { userId } = createUser(email, password, 'approved', { name, mobile });
+      db.prepare('UPDATE users SET rpm_limit = ?, rpd_limit = ?, monthly_token_budget = ? WHERE id = ?')
+        .run(rpm_limit, rpd_limit, monthly_token_budget, userId);
+      return db.prepare(`
+        SELECT id, email, name, mobile, role, status, rpm_limit, rpd_limit, monthly_token_budget, personal_token
+        FROM users WHERE id = ?
+      `).get(userId) as { personal_token: string } & Record<string, unknown>;
+    })();
+    const { personal_token, ...publicUser } = user;
+    res.status(201).json({ user: publicUser, personal_token });
+  } catch (err: any) {
+    if (err.code === 'email_taken') {
+      res.status(409).json({ error: { message: err.message, type: 'email_taken' } });
+    } else if (err.code === 'identity_blocked') {
+      res.status(403).json({
+        error: {
+          message: 'This email or mobile number is permanently blocked. Unblock it first, then create the user.',
+          type: 'identity_blocked',
+        },
+      });
+    } else {
+      console.error('[admin] create user failed:', err);
+      res.status(500).json({ error: { message: 'Could not create the user' } });
+    }
+  }
 });
 
 adminRouter.get('/blocked', (req: Request, res: Response) => {

@@ -11,6 +11,7 @@ import {
   ChevronDown, ChevronUp, KeyRound, BarChart3, Settings, Plus, Pause, Play, Trash2, ExternalLink, Grid3X3, Ban,
 } from 'lucide-react'
 import AnalyticsPage from '@/pages/AnalyticsPage'
+import { AddUserDialog } from '@/components/add-user-dialog'
 
 interface UserData {
   id: number
@@ -105,6 +106,7 @@ export default function UsersPage({ embedded = false }: { embedded?: boolean }) 
   const [draftKeys, setDraftKeys] = useState<DraftKey[]>([])
   const [draftForm, setDraftForm] = useState({ platform: '', key: '', label: '' })
   const [approveError, setApproveError] = useState('')
+  const [addUserOpen, setAddUserOpen] = useState(false)
 
   const { data: userInfo } = useQuery<{ user: { email: string; role: string } }>({
     queryKey: ['user/me'],
@@ -414,14 +416,19 @@ export default function UsersPage({ embedded = false }: { embedded?: boolean }) 
         </p>
       )}
 
-      <div className="mb-4 relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-        <Input
-          placeholder="Search by name, email, or mobile..."
-          className="pl-9"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-        />
+      <div className="mb-4 flex items-center gap-2">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+          <Input
+            placeholder="Search by name, email, or mobile..."
+            className="pl-9"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+          />
+        </div>
+        <Button onClick={() => setAddUserOpen(true)}>
+          <Plus className="size-4 mr-1" /> Add user
+        </Button>
       </div>
 
       <div className="space-y-3">
@@ -744,6 +751,17 @@ export default function UsersPage({ embedded = false }: { embedded?: boolean }) 
           })
         )}
       </div>
+
+      {addUserOpen && (
+        <AddUserDialog
+          onClose={() => setAddUserOpen(false)}
+          onCreated={created => {
+            setAddUserOpen(false)
+            setTokenModal(created)
+            refetchUsers()
+          }}
+        />
+      )}
 
       {/* Approval wizard: keys + limits for this user's email */}
       {approveUser && (
