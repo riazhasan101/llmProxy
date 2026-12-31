@@ -48,7 +48,7 @@ interface FallbackEntry {
   keyCount: number
 }
 
-type RoutingStrategy = 'priority' | 'balanced' | 'smartest' | 'fastest' | 'reliable' | 'custom'
+type RoutingStrategy = 'quality' | 'priority' | 'balanced' | 'smartest' | 'fastest' | 'reliable' | 'custom'
 
 type RoutingWeights = { reliability: number; speed: number; intelligence: number }
 
@@ -74,6 +74,7 @@ interface RoutingData {
 type Row = FallbackEntry & Partial<RoutingScore>
 
 const STRATEGIES: { key: RoutingStrategy; label: string; blurb: string }[] = [
+  { key: 'quality', label: 'Best first', blurb: 'Always try the highest-quality model that handles Bangla well, then step down to normal models only when the better ones are unavailable.' },
   { key: 'priority', label: 'Manual', blurb: 'Route in the exact order you set below. Drag the handles to reorder. No scoring; the chain is followed top-to-bottom.' },
   { key: 'balanced', label: 'Balanced', blurb: 'Reliability leads (50%), with speed and intelligence weighted equally (25% each). A sensible all-round default.' },
   { key: 'smartest', label: 'Smartest', blurb: 'Prefer the most capable model that still works. Intelligence 55%, reliability 35%, speed 10%.' },
@@ -457,7 +458,7 @@ export default function FallbackPage({ embedded = false }: { embedded?: boolean 
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['fallback', 'routing'] }),
   })
 
-  const strategy: RoutingStrategy = routing?.strategy ?? 'balanced'
+  const strategy: RoutingStrategy = routing?.strategy ?? 'quality'
   const isManual = strategy === 'priority'
 
   // Merge fallback metadata with live scores, keyed by model.

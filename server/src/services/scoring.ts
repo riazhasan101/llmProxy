@@ -28,12 +28,13 @@ export interface RoutingWeights {
   intelligence: number;
 }
 
-// Strategy is either the legacy manual chain ('priority'), one of the bandit
+// Strategy is best-model-first ('quality', see model-quality.ts), the legacy
+// manual chain ('priority'), one of the bandit
 // presets, or 'custom' (a user-tuned weight vector persisted in settings — see
 // router.ts). Each is just a weight vector — the engine is identical.
-export type RoutingStrategy = 'priority' | 'balanced' | 'smartest' | 'fastest' | 'reliable' | 'custom';
+export type RoutingStrategy = 'quality' | 'priority' | 'balanced' | 'smartest' | 'fastest' | 'reliable' | 'custom';
 
-export const BANDIT_PRESETS: Record<Exclude<RoutingStrategy, 'priority' | 'custom'>, RoutingWeights> = {
+export const BANDIT_PRESETS: Record<Exclude<RoutingStrategy, 'quality' | 'priority' | 'custom'>, RoutingWeights> = {
   // Reliability leads; speed and intelligence split the rest evenly.
   balanced: { reliability: 0.5, speed: 0.25, intelligence: 0.25 },
   // Intelligence leads, but reliability still carries real weight so a smart
@@ -45,10 +46,9 @@ export const BANDIT_PRESETS: Record<Exclude<RoutingStrategy, 'priority' | 'custo
   reliable: { reliability: 0.7, speed: 0.15, intelligence: 0.15 },
 };
 
-// Analytics-driven routing is on by default ('balanced'). Operators who want the
-// old hand-ordered chain can switch the strategy to 'priority' from the
+// Best model first by default. Operators can pick another strategy from the
 // dashboard or PUT /api/fallback/routing.
-export const DEFAULT_STRATEGY: RoutingStrategy = 'balanced';
+export const DEFAULT_STRATEGY: RoutingStrategy = 'quality';
 
 // ── Reliability ───────────────────────────────────────────────────────────
 // Beta(1,1) prior = uniform: an unseen model is genuinely uncertain, not assumed

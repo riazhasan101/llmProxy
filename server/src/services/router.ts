@@ -7,6 +7,7 @@ import {
   reliabilityPosterior, expectedReliability, sampleBeta,
   speedScore, intelligenceScore, headroomFactor, rateLimitFactor, combineScore,
 } from './scoring.js';
+import { modelQuality } from './model-quality.js';
 import { parseBudget } from '../lib/budget.js';
 import type { BaseProvider } from '../providers/base.js';
 import type { Database } from 'better-sqlite3';
@@ -61,6 +62,8 @@ export interface RouteResult {
   rpdLimit: number | null;
   tpdLimit: number | null;
 }
+
+const TEXT_ONLY_ADAPTERS = new Set(['cloudflare', 'cohere']);
 
 // Round-robin index per platform
 const roundRobinIndex = new Map<string, number>();
@@ -143,7 +146,7 @@ export function getAllPenalties(): Array<{ modelDbId: number; count: number; pen
 // ── Routing strategy (persisted) ────────────────────────────────────────────
 const STRATEGY_KEY = 'routing_strategy';
 const CUSTOM_WEIGHTS_KEY = 'routing_custom_weights';
-const VALID_STRATEGIES: RoutingStrategy[] = ['priority', 'balanced', 'smartest', 'fastest', 'reliable', 'custom'];
+const VALID_STRATEGIES: RoutingStrategy[] = ['quality', 'priority', 'balanced', 'smartest', 'fastest', 'reliable', 'custom'];
 
 export function getRoutingStrategy(): RoutingStrategy {
   const raw = getSetting(STRATEGY_KEY);
@@ -197,7 +200,7 @@ export function setCustomWeights(weights: RoutingWeights): void {
 }
 
 function weightsFor(strategy: RoutingStrategy): RoutingWeights | null {
-  if (strategy === 'priority') return null;
+  if (strategy === 'priority' || strategy === 'quality') return null;
   if (strategy === 'custom') return getCustomWeights();
   return BANDIT_PRESETS[strategy];
 }
@@ -347,13 +350,43 @@ function scoreChainEntry(
   return { axes: { reliability, speed, intelligence }, headroom, rateLimit: rl, score };
 }
 
+// A model that has recently failed nearly every request drops down the list, so
+// one broken top model can't delay every answer. The history decays, so it gets
+// another chance within a few days.
+const FAILING_MIN_OBSERVATIONS = 4;
+const FAILING_RELIABILITY = 0.25;
+const FAILING_PENALTY = 30;
+
+function effectiveQuality(entry: ChainRow): number {
+  const quality = modelQuality(entry.model_id, entry.size_label);
+  const stats = statsCache?.get(`${entry.platform}:${entry.model_id}`);
+  const seen = (stats?.successes ?? 0) + (stats?.failures ?? 0);
+  const failing = seen >= FAILING_MIN_OBSERVATIONS
+    && expectedReliability(stats!.successes, stats!.failures) < FAILING_RELIABILITY;
+  return failing ? Math.max(0, quality - FAILING_PENALTY) : quality;
+}
+
+// How far below the best available model a conversation's current model may be
+// before 'quality' routing moves the conversation back up.
+const STICKY_QUALITY_SLACK = 10;
+
 /**
  * Order the enabled fallback chain for routing.
+ *  - 'quality' strategy  → best model first, then step down (see model-quality).
  *  - 'priority' strategy → legacy manual order + 429 penalty (unchanged).
  *  - bandit strategy      → Thompson-sampled convex score, manual priority as
  *                           the deterministic tiebreaker for (near-)equal scores.
  */
 function orderChain(chain: ChainRow[], strategy: RoutingStrategy): ChainRow[] {
+  if (strategy === 'quality') {
+    return chain
+      .map(e => ({ e, q: effectiveQuality(e), s: scoreChainEntry(e, BANDIT_PRESETS.reliable, 0, 0, false).score }))
+      // Equal quality is usually the same model on several providers: prefer the
+      // one that has been working.
+      .sort((a, b) => b.q - a.q || b.s - a.s || a.e.priority - b.e.priority)
+      .map(x => x.e);
+  }
+
   const weights = weightsFor(strategy);
   if (!weights) {
     // Legacy priority mode: base priority + 429 penalty, ascending.
@@ -392,6 +425,8 @@ function orderChain(chain: ChainRow[], strategy: RoutingStrategy): ChainRow[] {
  * @param scopeUserId - when set, only use api_keys for this user (mode via use_own_keys)
  * @param useOwnKeys - when scopeUserId set: true = own keys only, false = pool only.
  *   If omitted, loaded from users.use_own_keys.
+ * @param preferredIsSticky - preferredModelDbId only continues a conversation (the
+ *   client did not pin it), so 'quality' routing may move up from a weak model.
  */
 export function routeRequest(
   estimatedTokens = 1000,
@@ -401,6 +436,7 @@ export function routeRequest(
   requireTools = false,
   scopeUserId?: number | null,
   useOwnKeys?: boolean,
+  preferredIsSticky = false,
 ): RouteResult {
   const db = getDb();
 
@@ -431,7 +467,11 @@ export function routeRequest(
   // Sticky session: move preferred model to front of chain
   if (preferredModelDbId) {
     const idx = sortedChain.findIndex(e => e.model_db_id === preferredModelDbId);
-    if (idx > 0) {
+    // A tool loop stays on its model: switching mid-loop mixes call dialects.
+    const mayMoveUp = preferredIsSticky && !requireTools && strategy === 'quality';
+    const tooWeak = mayMoveUp && idx > 0
+      && effectiveQuality(sortedChain[idx]) < effectiveQuality(sortedChain[0]) - STICKY_QUALITY_SLACK;
+    if (idx > 0 && !tooWeak) {
       const [preferred] = sortedChain.splice(idx, 1);
       sortedChain.unshift(preferred);
     }
@@ -440,7 +480,12 @@ export function routeRequest(
   for (const entry of sortedChain) {
     // Vision requests skip text-only models — including a sticky/preferred one,
     // which is correct: don't pin an image turn to a model that can't see it.
-    if (requireVision && !entry.supports_vision) continue;
+    // Cloudflare's and Cohere's adapters flatten content to text, which would
+    // silently drop the image.
+    if (requireVision && (!entry.supports_vision || TEXT_ONLY_ADAPTERS.has(entry.platform))) continue;
+
+    // An upstream that timed out on this request is skipped for the rest of it.
+    if (skipKeys?.has(`${entry.platform}:*`)) continue;
 
     // Tool-bearing requests skip models that can't emit structured tool_calls.
     // A model that "answers" a tool request with the call serialized as text
@@ -621,7 +666,7 @@ export function getRoutingScores(): { strategy: RoutingStrategy; weights: Routin
       intelligence: scored.axes.intelligence,
       headroom: scored.headroom,
       rateLimit: scored.rateLimit,
-      score: scored.score,
+      score: strategy === 'quality' ? effectiveQuality(entry) / 100 : scored.score,
       totalRequests: Math.round((stats?.successes ?? 0) + (stats?.failures ?? 0)),
     };
   }).sort((a, b) => b.score - a.score);
@@ -639,6 +684,7 @@ export function hasEnabledVisionModel(): boolean {
     FROM fallback_config fc
     JOIN models m ON m.id = fc.model_db_id
     WHERE fc.enabled = 1 AND m.enabled = 1 AND m.supports_vision = 1
+      AND m.platform NOT IN ('cloudflare', 'cohere')
   `).get() as { cnt: number };
   return row.cnt > 0;
 }

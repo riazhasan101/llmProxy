@@ -17,7 +17,7 @@ fallbackRouter.get('/routing', (_req: Request, res: Response) => {
 });
 
 const routingSchema = z.object({
-  strategy: z.enum(['priority', 'balanced', 'smartest', 'fastest', 'reliable', 'custom']),
+  strategy: z.enum(['quality', 'priority', 'balanced', 'smartest', 'fastest', 'reliable', 'custom']),
   // Only meaningful with strategy 'custom'. Any non-negative vector with a
   // positive sum is accepted; the server normalizes it to sum to 1.
   weights: z.object({
@@ -55,6 +55,7 @@ fallbackRouter.get('/', (_req: Request, res: Response) => {
            m.monthly_token_budget, m.supports_vision, m.supports_tools
     FROM fallback_config fc
     JOIN models m ON m.id = fc.model_db_id
+    WHERE m.enabled = 1
     ORDER BY fc.priority ASC
   `).all() as any[];
 

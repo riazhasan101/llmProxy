@@ -127,7 +127,8 @@ describe('Full Integration Flow', () => {
     expect(status).toBe(200);
 
     const { body } = await req(app, 'GET', '/api/fallback');
-    expect(body[0].speedRank).toBe(1);
+    const ranks = body.map((m: any) => m.speedRank);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
   });
 
   it('Step 8: Health endpoint works', async () => {

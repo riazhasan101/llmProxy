@@ -26,15 +26,14 @@ describe('free-model discovery', () => {
     expect(picked).toEqual(['llama-3.3-70b-versatile', 'qwen/qwen3-32b']);
   });
 
-  it('reads GitHub catalog capability fields', () => {
-    const [m] = selectFreeChatModels('github', [
-      { id: 'openai/gpt-4.1', capabilities: ['streaming', 'tool-calling'], supported_input_modalities: ['text', 'image'], limits: { max_input_tokens: 1048576 } },
-    ]);
-    const db = getDb();
-    applyDiscovered(db, 'github', [m]);
-    const row = db.prepare("SELECT supports_tools, supports_vision, context_window FROM models WHERE platform='github' AND model_id='openai/gpt-4.1'").get() as any;
-    // gpt-4.1 is already seeded for github → the curated row must win, untouched.
-    expect(row).toBeTruthy();
+  it('skips platforms whose free tier ended', () => {
+    expect(selectFreeChatModels('github', [{ id: 'openai/gpt-4.1' }])).toEqual([]);
+    expect(selectFreeChatModels('cerebras', [{ id: 'gpt-oss-120b' }])).toEqual([]);
+  });
+
+  it('takes only the free models from OpenCode Zen', () => {
+    const picked = selectFreeChatModels('opencode', { data: [{ id: 'deepseek-v4.1-flash-free' }, { id: 'claude-opus' }] });
+    expect(picked.map(m => m.id)).toEqual(['deepseek-v4.1-flash-free']);
   });
 
   it('adds new models at the end of the chain without touching existing rows', () => {
