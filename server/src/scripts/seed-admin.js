@@ -11,16 +11,17 @@
  *   ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD=yourpass node server/src/scripts/seed-admin.js
  */
 
+import crypto from 'node:crypto';
+
 const DEFAULT_EMAIL = 'admin@example.com';
-const DEFAULT_PASSWORD = 'Admin123!';
 
 async function main() {
   const email = process.env.ADMIN_EMAIL || DEFAULT_EMAIL;
-  const password = process.env.ADMIN_PASSWORD || DEFAULT_PASSWORD;
+  const password = process.env.ADMIN_PASSWORD || crypto.randomBytes(12).toString('base64url');
 
   console.log('Seeding admin user...');
   console.log(`Email: ${email}`);
-  console.log(`Password: ${password}`);
+  if (!process.env.ADMIN_PASSWORD) console.log(`Generated password: ${password}`);
   console.log('');
 
   // Wait for server to be ready
@@ -40,7 +41,6 @@ async function main() {
     if (response.status === 201) {
       console.log('✓ Admin user created successfully!');
       console.log(`  Email: ${data.email}`);
-      console.log(`  Token: ${data.token.substring(0, 20)}...`);
       console.log('');
       console.log('You can now login at http://localhost:3005');
       console.log('');

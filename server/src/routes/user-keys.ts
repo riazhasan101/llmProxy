@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { resolveProvider } from '../providers/index.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
-import { validateSession } from '../services/auth.js';
+import { validateSession, revokeOtherSessions } from '../services/auth.js';
 import { requireAdmin } from '../middleware/requireAdmin.js';
+import { userUpdateSchema } from '../lib/user-update.js';
 import { userKeysClause, userKeysParams } from '../lib/key-access.js';
 
 export const userKeysRouter = Router();
@@ -240,30 +241,28 @@ userKeysRouter.patch('/users/:id', (req: Request, res: Response) => {
     return;
   }
 
-  const allowedFields = ['disabled', 'rpm_limit', 'rpd_limit', 'monthly_token_budget', 'use_own_keys'];
-  const updates: string[] = [];
-  const values: any[] = [];
-
-  for (const [key, value] of Object.entries(req.body)) {
-    if (allowedFields.includes(key)) {
-      if (key === 'use_own_keys') {
-        updates.push(`${key} = ?`);
-        values.push(value ? 1 : 0);
-      } else {
-        updates.push(`${key} = ?`);
-        values.push(value);
-      }
-    }
+  const parsed = userUpdateSchema
+    .pick({ disabled: true, rpm_limit: true, rpd_limit: true, monthly_token_budget: true, use_own_keys: true })
+    .safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: parsed.error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ') } });
+    return;
   }
-
-  if (updates.length === 0) {
+  const changes = parsed.data;
+  const fields = Object.keys(changes) as (keyof typeof changes)[];
+  if (fields.length === 0) {
     res.status(400).json({ error: { message: 'No valid fields to update' } });
+    return;
+  }
+  if (id === admin.userId && changes.disabled === 1) {
+    res.status(400).json({ error: { message: 'You cannot disable your own account' } });
     return;
   }
 
   const db = getDb();
-  values.push(id);
-  db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+  db.prepare(`UPDATE users SET ${fields.map(f => `${f} = ?`).join(', ')} WHERE id = ?`)
+    .run(...fields.map(f => changes[f]), id);
+  if (changes.disabled === 1) revokeOtherSessions(id);
 
   const updated = db.prepare(`
     SELECT id, email, name, mobile, role, disabled, rpm_limit, rpd_limit, monthly_token_budget, use_own_keys, status

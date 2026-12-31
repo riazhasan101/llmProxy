@@ -20,6 +20,7 @@ import {
   beginTotpSetup, confirmTotpSetup, disableTotp, verifyTotp, useRecoveryCode, regenerateRecoveryCodes,
   setEmail2fa, securityStatus, smtpConfigured, type MfaMethod,
 } from '../services/mfa.js';
+import { AttemptLimiter } from '../lib/attempt-limiter.js';
 import { notifyAdminsOfSignup } from '../services/signup-notice.js';
 import crypto from 'crypto';
 import {
@@ -30,7 +31,7 @@ export const authRouter = Router();
 
 const credentialsSchema = z.object({
   email: z.string().email('A valid email is required'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(200),
 });
 
 const signupSchema = credentialsSchema.extend({
@@ -38,26 +39,25 @@ const signupSchema = credentialsSchema.extend({
   mobile: z.string().min(6, 'Mobile number is required').max(30),
 });
 
-const MAX_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
-const attempts = new Map<string, { count: number; lockedUntil: number }>();
+// Five tries per account from one address. Locking the account itself that
+// early would let anyone who knows an email keep its owner out, so the
+// account-wide lock is much higher and only stops guessing from many addresses.
+const failuresByClient = new AttemptLimiter(5, LOCKOUT_MS);
+const failuresByAccount = new AttemptLimiter(100, LOCKOUT_MS);
 
-function isLockedOut(email: string): boolean {
-  const a = attempts.get(email.toLowerCase());
-  return !!a && a.lockedUntil > Date.now();
+const clientKey = (req: Request, email: string) => `${req.ip ?? 'unknown'}|${email.toLowerCase()}`;
+
+function isLockedOut(req: Request, email: string): boolean {
+  return failuresByClient.isLocked(clientKey(req, email)) || failuresByAccount.isLocked(email.toLowerCase());
 }
-function recordFailure(email: string): void {
-  const key = email.toLowerCase();
-  const a = attempts.get(key) ?? { count: 0, lockedUntil: 0 };
-  a.count++;
-  if (a.count >= MAX_ATTEMPTS) {
-    a.lockedUntil = Date.now() + LOCKOUT_MS;
-    a.count = 0;
-  }
-  attempts.set(key, a);
+function recordFailure(req: Request, email: string): void {
+  failuresByClient.fail(clientKey(req, email));
+  failuresByAccount.fail(email.toLowerCase());
 }
-function clearFailures(email: string): void {
-  attempts.delete(email.toLowerCase());
+function clearFailures(req: Request, email: string): void {
+  failuresByClient.clear(clientKey(req, email));
+  failuresByAccount.clear(email.toLowerCase());
 }
 
 function bearer(req: Request): string | undefined {
@@ -143,17 +143,17 @@ authRouter.post('/change-password', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
     return;
   }
-  if (isLockedOut(session.email)) {
+  if (isLockedOut(req, session.email)) {
     res.status(429).json({ error: { message: 'Too many failed attempts. Try again later.', type: 'rate_limit_error' } });
     return;
   }
   try {
     changePassword(session.userId, parsed.data.currentPassword, parsed.data.newPassword, token);
-    clearFailures(session.email);
+    clearFailures(req, session.email);
     res.json({ success: true });
   } catch (err: any) {
     if (err.code === 'bad_password') {
-      recordFailure(session.email);
+      recordFailure(req, session.email);
       res.status(400).json({ error: { message: err.message, type: 'bad_password' } });
       return;
     }
@@ -177,17 +177,17 @@ authRouter.post('/change-email', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
     return;
   }
-  if (isLockedOut(session.email)) {
+  if (isLockedOut(req, session.email)) {
     res.status(429).json({ error: { message: 'Too many failed attempts. Try again later.', type: 'rate_limit_error' } });
     return;
   }
   try {
     const email = changeEmail(session.userId, parsed.data.currentPassword, parsed.data.newEmail);
-    clearFailures(session.email);
+    clearFailures(req, session.email);
     res.json({ success: true, email });
   } catch (err: any) {
     if (err.code === 'bad_password') {
-      recordFailure(session.email);
+      recordFailure(req, session.email);
       res.status(400).json({ error: { message: err.message, type: 'bad_password' } });
       return;
     }
@@ -207,14 +207,14 @@ authRouter.post('/login', async (req: Request, res: Response) => {
   }
   const { email, password } = parsed.data;
 
-  if (isLockedOut(email)) {
+  if (isLockedOut(req, email)) {
     res.status(429).json({ error: { message: 'Too many failed attempts. Try again later.', type: 'rate_limit_error' } });
     return;
   }
 
   const user = verifyCredentials(email, password);
   if (!user) {
-    recordFailure(email);
+    recordFailure(req, email);
     res.status(401).json({ error: { message: 'Invalid email or password', type: 'authentication_error' } });
     return;
   }
@@ -240,7 +240,14 @@ authRouter.post('/login', async (req: Request, res: Response) => {
     return;
   }
 
-  clearFailures(email);
+  if (userStatus?.disabled) {
+    res.status(403).json({
+      error: { message: 'Your account is disabled. Please contact the administrator.', type: 'account_disabled' },
+    });
+    return;
+  }
+
+  clearFailures(req, email);
   const methods = mfaMethods(user.userId);
   if (methods.length > 0) {
     const ticket = issueLoginTicket(user.userId);
@@ -271,6 +278,10 @@ authRouter.post('/login/mfa', (req: Request, res: Response) => {
     return;
   }
   const result = redeemTicket(parsed.data.ticket, parsed.data.method as MfaMethod, parsed.data.code);
+  if (result === 'locked') {
+    res.status(429).json({ error: { message: 'Too many wrong codes. Try again in 15 minutes.', type: 'rate_limit_error' } });
+    return;
+  }
   if (result === 'expired') {
     res.status(401).json({ error: { message: 'This sign-in expired. Start again with your password.', type: 'mfa_expired' } });
     return;
@@ -328,6 +339,9 @@ authRouter.post('/forgot-password', async (req: Request, res: Response) => {
     res.json(generic);
     return;
   }
+  if (forgotLimiter.size >= 10_000) {
+    for (const [k, at] of forgotLimiter) if (Date.now() - at >= 45_000) forgotLimiter.delete(k);
+  }
   forgotLimiter.set(email, Date.now());
   const user = getDb().prepare('SELECT id FROM users WHERE email = ?').get(email) as { id: number } | undefined;
   if (user) await sendEmailCode(user.id, 'reset');
@@ -351,13 +365,13 @@ authRouter.post('/reset-password', (req: Request, res: Response) => {
   }
   const { email, code, newPassword, totpCode } = parsed.data;
   const normalized = email.trim().toLowerCase();
-  if (isLockedOut(normalized)) {
+  if (isLockedOut(req, normalized)) {
     res.status(429).json({ error: { message: 'Too many failed attempts. Try again later.', type: 'rate_limit_error' } });
     return;
   }
   const user = getDb().prepare('SELECT id, totp_enabled FROM users WHERE email = ?').get(normalized) as { id: number; totp_enabled: number } | undefined;
   const bad = () => {
-    recordFailure(normalized);
+    recordFailure(req, normalized);
     res.status(400).json({ error: { message: 'The code is invalid or expired', type: 'reset_invalid' } });
   };
   if (!user) return bad();
@@ -371,7 +385,7 @@ authRouter.post('/reset-password', (req: Request, res: Response) => {
   if (!verifyEmailCode(user.id, 'reset', code)) return bad();
   resetPassword(normalized, newPassword);
   revokeOtherSessions(user.id);
-  clearFailures(normalized);
+  clearFailures(req, normalized);
   res.json({ success: true });
 });
 
@@ -401,17 +415,17 @@ function sessionOr401(req: Request, res: Response) {
 }
 
 /** Re-check the password for sensitive changes (counts toward lockout). */
-function passwordOk(email: string, password: unknown, res: Response): boolean {
-  if (isLockedOut(email)) {
+function passwordOk(req: Request, email: string, password: unknown, res: Response): boolean {
+  if (isLockedOut(req, email)) {
     res.status(429).json({ error: { message: 'Too many failed attempts. Try again later.', type: 'rate_limit_error' } });
     return false;
   }
   if (typeof password !== 'string' || !verifyCredentials(email, password)) {
-    recordFailure(email);
+    recordFailure(req, email);
     res.status(400).json({ error: { message: 'Current password is incorrect', type: 'bad_password' } });
     return false;
   }
-  clearFailures(email);
+  clearFailures(req, email);
   return true;
 }
 
@@ -423,7 +437,7 @@ authRouter.get('/security', (req: Request, res: Response) => {
 
 authRouter.post('/2fa/totp/setup', (req: Request, res: Response) => {
   const s = sessionOr401(req, res);
-  if (!s || !passwordOk(s.email, req.body?.currentPassword, res)) return;
+  if (!s || !passwordOk(req, s.email, req.body?.currentPassword, res)) return;
   res.json(beginTotpSetup(s.userId));
 });
 
@@ -440,14 +454,14 @@ authRouter.post('/2fa/totp/enable', (req: Request, res: Response) => {
 
 authRouter.post('/2fa/totp/disable', (req: Request, res: Response) => {
   const s = sessionOr401(req, res);
-  if (!s || !passwordOk(s.email, req.body?.currentPassword, res)) return;
+  if (!s || !passwordOk(req, s.email, req.body?.currentPassword, res)) return;
   disableTotp(s.userId);
   res.json({ success: true });
 });
 
 authRouter.post('/2fa/recovery/regenerate', (req: Request, res: Response) => {
   const s = sessionOr401(req, res);
-  if (!s || !passwordOk(s.email, req.body?.currentPassword, res)) return;
+  if (!s || !passwordOk(req, s.email, req.body?.currentPassword, res)) return;
   if (!securityStatus(s.userId).totpEnabled) {
     res.status(400).json({ error: { message: 'Turn on the authenticator app first' } });
     return;
@@ -473,7 +487,7 @@ authRouter.post('/2fa/email/send-code', async (req: Request, res: Response) => {
 
 authRouter.post('/2fa/email', (req: Request, res: Response) => {
   const s = sessionOr401(req, res);
-  if (!s || !passwordOk(s.email, req.body?.currentPassword, res)) return;
+  if (!s || !passwordOk(req, s.email, req.body?.currentPassword, res)) return;
   const enabled = req.body?.enabled === true;
   if (enabled) {
     if (!smtpConfigured()) {
@@ -561,6 +575,7 @@ authRouter.get('/google/callback', async (req: Request, res: Response) => {
   const status = getUserStatus(user.email);
   if (status?.status === 'pending') return finish(res, { auth_pending: 'Wait for Approval. Your account is pending administrator review.' });
   if (status?.status === 'declined') return finish(res, { auth_error: 'Your account has been declined. Please contact the administrator.' });
+  if (status?.disabled) return finish(res, { auth_error: 'Your account is disabled. Please contact the administrator.' });
 
   // Google proves the email, not the second factor: 2FA still applies.
   const methods = mfaMethods(user.id);

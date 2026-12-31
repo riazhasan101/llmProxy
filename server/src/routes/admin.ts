@@ -2,9 +2,10 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { validateSession, generatePersonalToken, blockIdentity, createUser } from '../services/auth.js';
+import { validateSession, generatePersonalToken, blockIdentity, createUser, revokeOtherSessions } from '../services/auth.js';
 import { emailService } from '../services/email.js';
 import { requireAdmin } from '../middleware/requireAdmin.js';
+import { userUpdateSchema } from '../lib/user-update.js';
 
 export const adminRouter = Router();
 
@@ -214,26 +215,25 @@ adminRouter.patch('/users/:id', (req: Request, res: Response) => {
 
   const db = getDb();
   const { id } = req.params;
-  const updates: string[] = [];
-  const values: any[] = [];
+  const parsed = userUpdateSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: { message: parsed.error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ') } });
+  }
+  const changes = parsed.data;
+  // Keys come from the schema, so they are safe to use as column names.
+  const fields = Object.keys(changes) as (keyof typeof changes)[];
+  if (fields.length === 0) return res.status(400).json({ error: { message: 'No valid fields to update' } });
 
-  const allowedFields = ['role', 'rpm_limit', 'rpd_limit', 'monthly_token_budget', 'disabled', 'status', 'name', 'mobile', 'use_own_keys'];
-  for (const [key, value] of Object.entries(req.body)) {
-    if (allowedFields.includes(key)) {
-      if (key === 'use_own_keys') {
-        updates.push(`${key} = ?`);
-        values.push(value ? 1 : 0);
-      } else {
-        updates.push(`${key} = ?`);
-        values.push(value);
-      }
-    }
+  // An admin can't remove their own access, so one working admin always remains.
+  if (Number(id) === admin.userId
+    && ((changes.role && changes.role !== 'admin') || changes.disabled === 1 || (changes.status && changes.status !== 'approved'))) {
+    return res.status(400).json({ error: { message: 'You cannot demote or disable your own account' } });
   }
 
-  if (updates.length === 0) return res.status(400).json({ error: { message: 'No valid fields to update' } });
-
-  values.push(id);
-  db.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+  const result = db.prepare(`UPDATE users SET ${fields.map(f => `${f} = ?`).join(', ')} WHERE id = ?`)
+    .run(...fields.map(f => changes[f]), id);
+  if (result.changes === 0) return res.status(404).json({ error: { message: 'User not found' } });
+  if (changes.disabled === 1 || (changes.status && changes.status !== 'approved')) revokeOtherSessions(Number(id));
 
   const updated = db.prepare(`
     SELECT id, email, name, mobile, role, rpm_limit, rpd_limit, monthly_token_budget,
@@ -272,7 +272,7 @@ adminRouter.post('/users/:id/approve', (req: Request, res: Response) => {
     emailService.sendApiKeyEmail(updated.email, personalToken, updated.name || updated.email.split('@')[0])
       .then(sent => {
         if (sent) console.log(`[Admin] API key email sent to ${updated.email}`);
-        else console.log(`[Admin] Email service not configured - API key for ${updated.email}: ${personalToken}`);
+        else console.log(`[Admin] API key for ${updated.email} was not emailed; it is shown in the dashboard`);
       })
       .catch(err => console.error(`[Admin] Failed to send email to ${updated.email}:`, err));
   }
@@ -328,7 +328,12 @@ adminRouter.post('/users/:id/decline', (req: Request, res: Response) => {
   const db = getDb();
   const { id } = req.params;
 
+  if (Number(id) === admin.userId) {
+    res.status(400).json({ error: { message: 'You cannot decline your own account' } });
+    return;
+  }
   db.prepare(`UPDATE users SET status = 'declined' WHERE id = ?`).run(id);
+  revokeOtherSessions(Number(id));
 
   const updated = db.prepare(`
     SELECT id, email, name, mobile, role, status

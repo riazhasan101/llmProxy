@@ -32,10 +32,31 @@ function parseLimit(): number {
 }
 
 export function createProxyRateLimiter() {
-  const limit = parseLimit();
+  return createIpRateLimiter(parseLimit(), WINDOW_MS, 'per minute');
+}
+
+function envLimit(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
+/** Sign-in, reset and 2FA calls. Each one can cost a password hash or an email. */
+export function createAuthRateLimiter() {
+  return createIpRateLimiter(envLimit('AUTH_RATE_LIMIT_RPM', 60), WINDOW_MS, 'per minute');
+}
+
+/** New accounts per IP per hour, so sign-up can't be used to flood the approval list. */
+export function createSignupRateLimiter() {
+  return createIpRateLimiter(envLimit('SIGNUP_RATE_LIMIT_PER_HOUR', 20), 60 * WINDOW_MS, 'per hour');
+}
+
+/** Fixed-window limiter keyed by client IP. A limit of 0 turns it off. */
+export function createIpRateLimiter(limit: number, windowMs: number, unit: string) {
   const windows = new Map<string, WindowState>();
 
-  return function proxyRateLimit(req: Request, res: Response, next: NextFunction): void {
+  return function ipRateLimit(req: Request, res: Response, next: NextFunction): void {
     if (limit === 0) {
       next();
       return;
@@ -46,7 +67,7 @@ export function createProxyRateLimiter() {
 
     let state = windows.get(ip);
     if (!state || now >= state.resetAt) {
-      state = { count: 0, resetAt: now + WINDOW_MS };
+      state = { count: 0, resetAt: now + windowMs };
       windows.set(ip, state);
     }
     state.count += 1;
@@ -66,7 +87,7 @@ export function createProxyRateLimiter() {
       res.setHeader('Retry-After', String(retryAfter));
       res.status(429).json({
         error: {
-          message: `Rate limit exceeded: more than ${limit} requests per minute. Retry in ${retryAfter}s.`,
+          message: `Rate limit exceeded: more than ${limit} requests ${unit}. Retry in ${retryAfter}s.`,
           type: 'rate_limit_error',
         },
       });

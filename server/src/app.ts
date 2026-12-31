@@ -19,8 +19,9 @@ import { userRouter } from './routes/user.js';
 import { userKeysRouter } from './routes/user-keys.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { requireAdmin } from './middleware/requireAdmin.js';
-import { createProxyRateLimiter } from './middleware/rateLimit.js';
+import { createAuthRateLimiter, createProxyRateLimiter, createSignupRateLimiter } from './middleware/rateLimit.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { inlineScriptHashes } from './lib/csp.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -60,18 +61,50 @@ export function createApp() {
   // TRUST_PROXY (express syntax: "false", a hop count, or a CIDR list).
   app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
-  // CSP intentionally disabled — the SPA bundles inline styles and the OG
-  // image is loaded from the same origin; enabling helmet's default CSP
-  // breaks the React build's hashed-asset loader. HSTS off because this is
-  // a single-user local proxy, served over HTTP on localhost. Both should
-  // stay disabled unless someone serves the proxy over HTTPS publicly
-  // (which is also not a supported deployment — see README).
-  app.use(helmet({ contentSecurityPolicy: false, hsts: false }));
+  // CLIENT_DIST lets embedders relocate the built dashboard (e.g. the desktop
+  // app ships it in extraResources, where the __dirname-relative path can't
+  // reach).
+  const clientDist = process.env.CLIENT_DIST
+    ? path.resolve(process.env.CLIENT_DIST)
+    : path.resolve(__dirname, '../../client/dist');
+
+  // The dashboard keeps its session token in localStorage, so a script
+  // injection would leak it: only our own bundle and the hashed inline theme
+  // script may run. Inline styles stay allowed for the UI library. HSTS is set
+  // by the HTTPS reverse proxy; this server also runs over plain HTTP on a LAN,
+  // which is why upgrade-insecure-requests is off too.
+  app.use(helmet({
+    hsts: false,
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", ...inlineScriptHashes(path.join(clientDist, 'index.html'))],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        fontSrc: ["'self'", 'data:'],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'self'"],
+      },
+    },
+  }));
   app.use(cors({
     origin(origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) {
       callback(null, !origin || allowedCorsOrigins.has(origin));
     },
   }));
+
+  // Per-IP limits run before body parsing, so a flood is turned away without
+  // buffering up to 10mb per request.
+  app.use('/v1', createProxyRateLimiter());
+  const authLimiter = createAuthRateLimiter();
+  app.use('/api/auth', (req, res, next) => (req.method === 'POST' ? authLimiter(req, res, next) : next()));
+  app.post('/api/auth/signup', createSignupRateLimiter());
+  app.use('/api/auth', express.json({ limit: '32kb' }));
+
   // 10mb: code agents (OpenCode, AionUI, Qwen Code) ship very large system
   // prompts + tool schemas + repo context; 1mb cut their sessions off
   // mid-conversation with an opaque 413. (#200)
@@ -98,10 +131,8 @@ export function createApp() {
   app.use('/api/user', requireAuth, userRouter);
   app.use('/api/user-keys', requireAuth, userKeysRouter);
 
-  // OpenAI-compatible proxy. Per-IP rate limiting (#35 item #6) runs first so
-  // it throttles unauthenticated brute-force / flood attempts before any
-  // routing work. Tune via PROXY_RATE_LIMIT_RPM; 0 disables it.
-  app.use('/v1', createProxyRateLimiter());
+  // OpenAI-compatible proxy. Its per-IP rate limiter (#35 item #6) is mounted
+  // above, before body parsing. Tune via PROXY_RATE_LIMIT_RPM; 0 disables it.
   app.use('/v1', proxyRouter);
   // OpenAI Responses API shim (Codex CLI requires wire_api="responses"; see #96)
   app.use('/v1', responsesRouter);
@@ -114,12 +145,7 @@ export function createApp() {
   // Error handler (for API routes)
   app.use(errorHandler);
 
-  // Serve client static files (after API error handler). CLIENT_DIST lets
-  // embedders relocate the built dashboard (e.g. the desktop app ships it in
-  // extraResources, where the __dirname-relative path can't reach).
-  const clientDist = process.env.CLIENT_DIST
-    ? path.resolve(process.env.CLIENT_DIST)
-    : path.resolve(__dirname, '../../client/dist');
+  // Serve client static files (after API error handler).
   app.use(express.static(clientDist));
   // SPA fallback — serve index.html for non-API routes
   app.use((req, res, next) => {
