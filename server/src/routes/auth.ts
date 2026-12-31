@@ -20,6 +20,7 @@ import {
   beginTotpSetup, confirmTotpSetup, disableTotp, verifyTotp, useRecoveryCode, regenerateRecoveryCodes,
   setEmail2fa, securityStatus, smtpConfigured, type MfaMethod,
 } from '../services/mfa.js';
+import { notifyAdminsOfSignup } from '../services/signup-notice.js';
 import crypto from 'crypto';
 import {
   googleConfigured, newState, consumeState, authUrl, exchangeCode, readCookie, publicBaseUrl,
@@ -102,6 +103,7 @@ authRouter.post('/signup', (req: Request, res: Response) => {
       name: parsed.data.name,
       mobile: parsed.data.mobile,
     });
+    notifyAdminsOfSignup();
     res.status(201).json({
       email: user.email,
       pending: true,
@@ -548,6 +550,7 @@ authRouter.get('/google/callback', async (req: Request, res: Response) => {
         name: identity.name ?? identity.email.split('@')[0],
       });
       db.prepare('UPDATE users SET google_sub = ? WHERE id = ?').run(identity.sub, created.userId);
+      notifyAdminsOfSignup();
     } catch (err: any) {
       if (err?.code === 'identity_blocked') return finish(res, { auth_error: 'This account is blocked.' });
       return finish(res, { auth_error: 'Could not create the account.' });
