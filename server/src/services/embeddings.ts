@@ -9,6 +9,8 @@
 // cross-provider redundancy for free.
 import { getDb, getSetting } from '../db/index.js';
 import { decrypt } from '../lib/crypto.js';
+import { userKeysClause, userKeysParams } from '../lib/key-access.js';
+import { incrementUserTokenUsage } from '../lib/proxy-auth.js';
 
 export interface EmbeddingModelRow {
   id: number;
@@ -60,10 +62,20 @@ export function resolveFamily(model: string | undefined): string | null {
   return byModelId?.family ?? null;
 }
 
-function getPlatformKey(platform: string): string | null {
+export interface EmbeddingsAccess {
+  billingUserId?: number | null;
+  /** null → admin/unified key: every provider key is usable. */
+  scopeUserId?: number | null;
+  useOwnKeys?: boolean;
+}
+
+function getPlatformKey(platform: string, access: EmbeddingsAccess): string | null {
+  const scoped = access.scopeUserId != null;
+  const clause = scoped ? ` AND ${userKeysClause(access.useOwnKeys === true)}` : '';
+  const params = scoped ? userKeysParams(access.useOwnKeys === true, access.scopeUserId!) : [];
   const row = getDb().prepare(
-    "SELECT encrypted_key, iv, auth_tag FROM api_keys WHERE platform = ? AND enabled = 1 AND status IN ('healthy', 'unknown') ORDER BY id LIMIT 1",
-  ).get(platform) as { encrypted_key: string; iv: string; auth_tag: string } | undefined;
+    `SELECT encrypted_key, iv, auth_tag FROM api_keys WHERE platform = ? AND enabled = 1 AND paused = 0 AND status IN ('healthy', 'unknown')${clause} ORDER BY id LIMIT 1`,
+  ).get(platform, ...params) as { encrypted_key: string; iv: string; auth_tag: string } | undefined;
   if (!row) return null;
   try {
     return decrypt(row.encrypted_key, row.iv, row.auth_tag);
@@ -177,12 +189,14 @@ function logEmbeddingRequest(
   inputTokens: number,
   latencyMs: number,
   error: string | null,
+  billingUserId: number | null,
 ): void {
   try {
     getDb().prepare(`
-      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type)
-      VALUES (?, ?, NULL, ?, ?, 0, ?, ?, 'embedding')
-    `).run(row.platform, row.model_id, status, inputTokens, latencyMs, error);
+      INSERT INTO requests (platform, model_id, key_id, status, input_tokens, output_tokens, latency_ms, error, request_type, user_id)
+      VALUES (?, ?, NULL, ?, ?, 0, ?, ?, 'embedding', ?)
+    `).run(row.platform, row.model_id, status, inputTokens, latencyMs, error, billingUserId);
+    if (status === 'success' && billingUserId != null) incrementUserTokenUsage(billingUserId, inputTokens);
   } catch (e) {
     console.error('Failed to log embedding request:', e);
   }
@@ -190,7 +204,7 @@ function logEmbeddingRequest(
 
 /** Embed `inputs` via the family's provider chain, failing over within the
  * family on any provider error. Throws EmbeddingsError when the chain is dry. */
-export async function runEmbeddings(model: string | undefined, inputs: string[]): Promise<EmbeddingsResult> {
+export async function runEmbeddings(model: string | undefined, inputs: string[], access: EmbeddingsAccess = {}): Promise<EmbeddingsResult> {
   const family = resolveFamily(model);
   if (!family) {
     throw new EmbeddingsError(
@@ -207,7 +221,7 @@ export async function runEmbeddings(model: string | undefined, inputs: string[])
 
   let lastError: EmbeddingsError | null = null;
   for (const row of chain) {
-    const key = getPlatformKey(row.platform);
+    const key = getPlatformKey(row.platform, access);
     if (!key) continue; // no usable key for this provider — try the next one
     const started = Date.now();
     try {
@@ -216,7 +230,7 @@ export async function runEmbeddings(model: string | undefined, inputs: string[])
         throw new EmbeddingsError('upstream returned malformed embeddings', 502);
       }
       const tokens = out.inputTokens ?? estimateTokens(inputs);
-      logEmbeddingRequest(row, 'success', tokens, Date.now() - started, null);
+      logEmbeddingRequest(row, 'success', tokens, Date.now() - started, null, access.billingUserId ?? null);
       return {
         family,
         platform: row.platform,
@@ -227,7 +241,7 @@ export async function runEmbeddings(model: string | undefined, inputs: string[])
       };
     } catch (err: any) {
       const e = err instanceof EmbeddingsError ? err : new EmbeddingsError(String(err?.message ?? err), 502);
-      logEmbeddingRequest(row, 'error', 0, Date.now() - started, e.message.slice(0, 300));
+      logEmbeddingRequest(row, 'error', 0, Date.now() - started, e.message.slice(0, 300), access.billingUserId ?? null);
       lastError = e;
       // fall through to the next provider in the family
     }

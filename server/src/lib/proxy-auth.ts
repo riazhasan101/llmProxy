@@ -21,6 +21,8 @@ export interface ProxyAuthUser {
   monthly_token_budget: number;
   tokens_used_today: number;
   tokens_used_month: number;
+  /** YYYY-MM the monthly counter belongs to; an older month counts as zero. */
+  last_month_reset?: string | null;
   /** 1 = own assigned/BYOK keys only; 0 = shared admin pool only. */
   use_own_keys: number;
 }
@@ -74,7 +76,7 @@ export function loadProxyAuthUser(userId: number): ProxyAuthUser | null {
   const row = getDb().prepare(`
     SELECT id, email, role, status, disabled,
            rpm_limit, rpd_limit, monthly_token_budget,
-           tokens_used_today, tokens_used_month, use_own_keys
+           tokens_used_today, tokens_used_month, last_month_reset, use_own_keys
     FROM users WHERE id = ?
   `).get(userId) as (Omit<ProxyAuthUser, 'userId'> & { id: number }) | undefined;
   if (!row) return null;
@@ -89,6 +91,7 @@ export function loadProxyAuthUser(userId: number): ProxyAuthUser | null {
     monthly_token_budget: row.monthly_token_budget,
     tokens_used_today: row.tokens_used_today,
     tokens_used_month: row.tokens_used_month,
+    last_month_reset: row.last_month_reset,
     use_own_keys: row.use_own_keys ?? 0,
   };
 }
@@ -148,7 +151,11 @@ export function checkUserBudget(user: ProxyAuthUser | null): string | null {
   if (!user || user.role === 'admin') return null;
 
   const budget = user.monthly_token_budget;
-  if (budget != null && budget >= 0 && user.tokens_used_month >= budget) {
+  // The counter is only reset by a successful request, so a user who used up
+  // last month's budget would otherwise stay blocked for good.
+  const stale = user.last_month_reset != null && user.last_month_reset !== new Date().toISOString().slice(0, 7);
+  const used = stale ? 0 : user.tokens_used_month;
+  if (budget != null && budget >= 0 && used >= budget) {
     return 'Monthly token budget exceeded. Contact an administrator.';
   }
   return null;

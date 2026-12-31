@@ -22,6 +22,17 @@ services:
     networks:
       - rizoticllm-net
     restart: unless-stopped
+    # The app runs as an unprivileged user and needs no Linux capabilities.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     healthcheck:
       test:
         [

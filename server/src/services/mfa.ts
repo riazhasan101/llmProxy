@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { getDb } from '../db/index.js';
 import { encrypt, decrypt } from '../lib/crypto.js';
 import { emailService } from './email.js';
+import { AttemptLimiter } from '../lib/attempt-limiter.js';
 
 // Second-factor building blocks: TOTP (RFC 6238, authenticator apps),
 // one-time recovery codes, emailed one-time codes, and short-lived "login
@@ -247,13 +248,19 @@ export function peekTicket(ticket: string | undefined): number | null {
   return t.userId;
 }
 
+// Per account, across tickets: whoever knows the password can ask for a new
+// ticket at will, so the per-ticket limit alone doesn't stop code guessing.
+const mfaFailures = new AttemptLimiter(10, 15 * 60 * 1000);
+
 /** Check a second factor for a ticket. On success the ticket is consumed. */
-export function redeemTicket(ticket: string, method: MfaMethod, code: string): number | 'invalid' | 'expired' {
+export function redeemTicket(ticket: string, method: MfaMethod, code: string): number | 'invalid' | 'expired' | 'locked' {
   const t = tickets.get(ticket);
   if (!t || t.expires < Date.now() || t.attempts >= TICKET_MAX_ATTEMPTS) {
     tickets.delete(ticket);
     return 'expired';
   }
+  const limiterKey = String(t.userId);
+  if (mfaFailures.isLocked(limiterKey)) return 'locked';
   const allowed = mfaMethods(t.userId);
   const ok = allowed.includes(method) && (
     method === 'totp' ? verifyTotp(t.userId, code)
@@ -262,8 +269,10 @@ export function redeemTicket(ticket: string, method: MfaMethod, code: string): n
   );
   if (!ok) {
     t.attempts++;
+    mfaFailures.fail(limiterKey);
     return 'invalid';
   }
+  mfaFailures.clear(limiterKey);
   tickets.delete(ticket);
   return t.userId;
 }
@@ -284,4 +293,5 @@ export function securityStatus(userId: number) {
 /** Test helper. */
 export function _resetTickets(): void {
   tickets.clear();
+  mfaFailures.reset();
 }

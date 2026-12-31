@@ -500,6 +500,11 @@ proxyRouter.post('/embeddings', async (req: Request, res: Response) => {
     res.status(401).json({ error: { message: 'Invalid API key', type: 'authentication_error' } });
     return;
   }
+  const limitErr = checkUserLimits(auth.user);
+  if (limitErr) {
+    res.status(429).json({ error: { message: limitErr, type: 'rate_limit_error' } });
+    return;
+  }
   const parsed = EmbeddingsBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: { message: 'Invalid request: `input` is required', type: 'invalid_request_error' } });
@@ -507,7 +512,11 @@ proxyRouter.post('/embeddings', async (req: Request, res: Response) => {
   }
   const inputs = Array.isArray(parsed.data.input) ? parsed.data.input : [parsed.data.input];
   try {
-    const result = await runEmbeddings(parsed.data.model, inputs);
+    const result = await runEmbeddings(parsed.data.model, inputs, {
+      billingUserId: auth.user?.userId ?? null,
+      scopeUserId: auth.scopeUserId,
+      useOwnKeys: auth.user?.use_own_keys === 1,
+    });
     res.json({
       object: 'list',
       data: result.vectors.map((values, i) => ({ object: 'embedding', index: i, embedding: values })),

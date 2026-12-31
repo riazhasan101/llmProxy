@@ -38,9 +38,9 @@ export function userCount(): number {
   return row.c;
 }
 
-export function getUserStatus(email: string): { status: string; email: string } | null {
+export function getUserStatus(email: string): { status: string; email: string; disabled: number } | null {
   const db = getDb();
-  const row = db.prepare('SELECT status, email FROM users WHERE email = ?').get(normalizeEmail(email)) as { status: string; email: string } | undefined;
+  const row = db.prepare('SELECT status, email, COALESCE(disabled, 0) AS disabled FROM users WHERE email = ?').get(normalizeEmail(email)) as { status: string; email: string; disabled: number } | undefined;
   return row ?? null;
 }
 
@@ -239,12 +239,18 @@ export function generatePersonalToken(userId: number): string {
   return token;
 }
 
+let decoyHash: string | undefined;
+
 /** Verify credentials. Returns the user on success, null on failure. */
 export function verifyCredentials(email: string, password: string): SessionUser | null {
   const db = getDb();
   const row = db.prepare('SELECT id, email, password_hash FROM users WHERE email = ?')
     .get(normalizeEmail(email)) as { id: number; email: string; password_hash: string } | undefined;
-  if (!row) return null;
+  if (!row) {
+    // Spend the same time as a real check, so timing doesn't reveal accounts.
+    verifyPassword(password, (decoyHash ??= hashPassword(crypto.randomBytes(16).toString('hex'))));
+    return null;
+  }
   if (!verifyPassword(password, row.password_hash)) return null;
   return { userId: row.id, email: row.email };
 }
@@ -257,20 +263,27 @@ export function createSession(userId: number): string {
   return token;
 }
 
-/** Resolve a session token to its user, or null if missing/expired. */
+/**
+ * Resolve a session token to its user, or null if missing/expired. Also null
+ * once the account is disabled or no longer approved, so an admin's decision
+ * takes effect at once instead of when the 30-day session runs out.
+ */
 export function validateSession(token: string | undefined | null): SessionUser | null {
   if (!token) return null;
   const db = getDb();
   const row = db.prepare(`
-    SELECT s.user_id, s.expires_at_ms, u.email
+    SELECT s.user_id, s.expires_at_ms, u.email, u.role, u.status, u.disabled
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?
-  `).get(sha256(token)) as { user_id: number; expires_at_ms: number; email: string } | undefined;
+  `).get(sha256(token)) as
+    | { user_id: number; expires_at_ms: number; email: string; role: string; status: string; disabled: number | null }
+    | undefined;
   if (!row) return null;
   if (row.expires_at_ms < Date.now()) {
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
     return null;
   }
+  if (row.disabled || (row.role !== 'admin' && row.status !== 'approved')) return null;
   return { userId: row.user_id, email: row.email };
 }
 

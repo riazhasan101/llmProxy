@@ -98,7 +98,7 @@ describe('dashboard image generation', () => {
     const pending = createUser('pending@example.com', 'supersecret', 'pending');
     const pendingToken = createSession(pending.userId);
     const result = await request('/api/images/generations/models', undefined, pendingToken);
-    expect(result.status).toBe(403);
-    expect(result.body.error.type).toBe('account_pending');
+    expect(result.status).toBe(401);
+    expect(result.body.error.type).toBe('authentication_error');
   });
 });
