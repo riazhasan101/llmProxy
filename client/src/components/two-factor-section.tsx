@@ -4,7 +4,8 @@ import QRCode from 'qrcode'
 import { apiFetch } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ShieldCheck, Smartphone, MailCheck, Copy, Check } from 'lucide-react'
+import { Disclosure } from '@/components/disclosure'
+import { Smartphone, MailCheck, LogIn, Copy, Check } from 'lucide-react'
 
 interface Security {
   totpEnabled: boolean
@@ -20,6 +21,14 @@ type Msg = { kind: 'ok' | 'err'; text: string } | null
 function Note({ msg }: { msg: Msg }) {
   if (!msg) return null
   return <p className={`text-xs ${msg.kind === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}`}>{msg.text}</p>
+}
+
+function OnOff({ on }: { on: boolean }) {
+  return (
+    <span className={`rounded-full px-2 py-0.5 text-[10px] ${on ? 'bg-emerald-500/15 text-emerald-600' : 'bg-muted text-muted-foreground'}`}>
+      {on ? 'On' : 'Off'}
+    </span>
+  )
 }
 
 function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
@@ -89,16 +98,10 @@ export function TwoFactorSection() {
   if (!sec) return null
 
   return (
-    <div className="space-y-5 border-t pt-5">
-      <p className="flex items-center gap-1.5 text-xs font-medium"><ShieldCheck className="size-3.5" /> Two-step verification</p>
-
+    <>
       {/* ---------- Authenticator app ---------- */}
-      <div className="space-y-2">
-        <p className="flex items-center gap-1.5 text-xs"><Smartphone className="size-3.5" /> Authenticator app
-          <span className={`ml-1 rounded-full px-2 py-0.5 text-[10px] ${sec.totpEnabled ? 'bg-emerald-500/15 text-emerald-600' : 'bg-muted text-muted-foreground'}`}>
-            {sec.totpEnabled ? 'On' : 'Off'}
-          </span>
-        </p>
+      <Disclosure icon={<Smartphone className="size-4 shrink-0" />} title="Authenticator app" hint="Two-step verification" badge={<OnOff on={sec.totpEnabled} />}>
+        <div className="space-y-2">
 
         {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />}
 
@@ -158,15 +161,12 @@ export function TwoFactorSection() {
           </div>
         )}
         <Note msg={totpMsg} />
-      </div>
+        </div>
+      </Disclosure>
 
       {/* ---------- Email codes ---------- */}
-      <div className="space-y-2">
-        <p className="flex items-center gap-1.5 text-xs"><MailCheck className="size-3.5" /> Email codes
-          <span className={`ml-1 rounded-full px-2 py-0.5 text-[10px] ${sec.email2fa ? 'bg-emerald-500/15 text-emerald-600' : 'bg-muted text-muted-foreground'}`}>
-            {sec.email2fa ? 'On' : 'Off'}
-          </span>
-        </p>
+      <Disclosure icon={<MailCheck className="size-4 shrink-0" />} title="Email codes" hint="Two-step verification" badge={<OnOff on={sec.email2fa} />}>
+        <div className="space-y-2">
         {!sec.smtpConfigured ? (
           <p className="text-[11px] text-muted-foreground">
             Needs email (SMTP) settings on the server: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM in .env.
@@ -210,11 +210,11 @@ export function TwoFactorSection() {
           </div>
         )}
         <Note msg={emailMsg} />
-      </div>
+        </div>
+      </Disclosure>
 
       {/* ---------- Google ---------- */}
-      <div className="space-y-1">
-        <p className="text-xs">Google sign-in</p>
+      <Disclosure icon={<LogIn className="size-4 shrink-0" />} title="Google sign-in">
         <p className="text-[11px] text-muted-foreground">
           {!sec.googleConfigured
             ? 'Not set up on the server yet (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in .env).'
@@ -222,7 +222,7 @@ export function TwoFactorSection() {
               ? 'Linked — you can use "Continue with Google" on the sign-in page. Two-step verification still applies.'
               : 'Available — use "Continue with Google" on the sign-in page with this email to link it.'}
         </p>
-      </div>
-    </div>
+      </Disclosure>
+    </>
   )
 }

@@ -1,0 +1,35 @@
+plugins { id 'com.android.application' }
+
+// Signing key lives outside the repo: -PsigningDir=<folder with rizoticllm.jks + signing.properties>
+def signingDir = findProperty('signingDir')
+def signing = new Properties()
+if (signingDir) file("$signingDir/signing.properties").withInputStream { signing.load(it) }
+
+android {
+    namespace 'com.rizotic.llm'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.rizotic.llm'
+        minSdk 23
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+    signingConfigs {
+        release {
+            if (signingDir) {
+                storeFile file("$signingDir/rizoticllm.jks")
+                storePassword signing.storePassword
+                keyAlias signing.keyAlias
+                keyPassword signing.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release { signingConfig signingDir ? signingConfigs.release : null }
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}
