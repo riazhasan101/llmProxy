@@ -90,12 +90,72 @@ describe('bandit router', () => {
     if (ORIGINAL_NODE_ENV === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = ORIGINAL_NODE_ENV;
   });
 
-  it('strategy persists to and from settings; defaults to balanced', () => {
-    expect(getRoutingStrategy()).toBe('balanced');
+  it('strategy persists to and from settings; defaults to quality', () => {
+    expect(getRoutingStrategy()).toBe('quality');
     setRoutingStrategy('smartest');
     expect(getRoutingStrategy()).toBe('smartest');
     setRoutingStrategy('priority');
     expect(getRoutingStrategy()).toBe('priority');
+  });
+
+  describe('quality strategy', () => {
+    const chain = () => {
+      const top = addModel({ platform: 'google', modelId: 'gemini-3.8-flash', name: 'Gemini', intelligenceRank: 9, sizeLabel: 'Medium', budget: '~1M', priority: 9 });
+      const mid = addModel({ platform: 'groq', modelId: 'openai/gpt-oss-120b', name: 'OSS', intelligenceRank: 1, sizeLabel: 'Large', budget: '~10M', priority: 1 });
+      const low = addModel({ platform: 'mistral', modelId: 'ministral-3b', name: 'Tiny', intelligenceRank: 1, sizeLabel: 'Small', budget: '~10M', priority: 2 });
+      setRoutingStrategy('quality');
+      return { top, mid, low };
+    };
+    const order = () => {
+      const skip = new Set<string>();
+      const seen: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const r = routeRequest(100, skip);
+        seen.push(r.modelId);
+        skip.add(`${r.platform}:${r.modelId}:${r.keyId}`);
+      }
+      return seen;
+    };
+
+    it('tries the best model first, then steps down', () => {
+      chain();
+      // A long success record on the weaker model must not lift it to the top.
+      addHistory('groq', 'openai/gpt-oss-120b', { successes: 60, failures: 0 });
+      refreshStatsCache(getDb(), true);
+      for (let i = 0; i < 20; i++) expect(order()).toEqual(['gemini-3.8-flash', 'openai/gpt-oss-120b', 'ministral-3b']);
+    });
+
+    it('demotes a top model that has been failing nearly every request', () => {
+      chain();
+      addHistory('google', 'gemini-3.8-flash', { successes: 0, failures: 12 });
+      refreshStatsCache(getDb(), true);
+      expect(order()[0]).toBe('openai/gpt-oss-120b');
+    });
+
+    it('moves a conversation up from a weak model, but keeps pins and tool loops', () => {
+      const { low } = chain();
+      refreshStatsCache(getDb(), true);
+      getDb().prepare('UPDATE models SET supports_tools = 1').run();
+      expect(routeRequest(100, undefined, low, false, false, undefined, undefined, true).modelId).toBe('gemini-3.8-flash');
+      expect(routeRequest(100, undefined, low).modelId).toBe('ministral-3b');
+      expect(routeRequest(100, undefined, low, false, true, undefined, undefined, true).modelId).toBe('ministral-3b');
+    });
+
+    it('skips the rest of a platform that timed out', () => {
+      chain();
+      addModel({ platform: 'google', modelId: 'gemini-3.6-flash', name: 'G2', intelligenceRank: 2, sizeLabel: 'Large', budget: '~1M', priority: 3 });
+      refreshStatsCache(getDb(), true);
+      expect(routeRequest(100, new Set(['google:*'])).modelId).toBe('openai/gpt-oss-120b');
+    });
+
+    it('never sends an image to an adapter that drops images', () => {
+      addModel({ platform: 'cloudflare', modelId: '@cf/qwen/qwen3.8-27b', name: 'CF', intelligenceRank: 1, sizeLabel: 'Frontier', budget: '~1M', priority: 1 });
+      addModel({ platform: 'groq', modelId: 'llama-4-x', name: 'L4', intelligenceRank: 1, sizeLabel: 'Medium', budget: '~1M', priority: 2 });
+      getDb().prepare('UPDATE models SET supports_vision = 1').run();
+      setRoutingStrategy('quality');
+      refreshStatsCache(getDb(), true);
+      expect(routeRequest(100, undefined, undefined, true).modelId).toBe('llama-4-x');
+    });
   });
 
   it('priority strategy follows the manual chain order deterministically', () => {

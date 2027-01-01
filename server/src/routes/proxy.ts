@@ -419,6 +419,14 @@ export function failoverCooldownMs(
   } as any);
 }
 
+// The provider still sells this model but took it off the free plan (OpenRouter
+// "unavailable for free", Inferbase "the 10-day trial … has ended"). It is about
+// one model, even when it arrives as a 402.
+export function isNoLongerFreeError(err: any): boolean {
+  const msg = (err?.message ?? '').toLowerCase();
+  return msg.includes('unavailable for free') || /\btrial\b.{0,60}\bhas ended/.test(msg);
+}
+
 // Upstream says the model is gone for good (retired/removed/deprecated).
 // Cooling it down for a few minutes just repeats the same failed hop on every
 // later request, so switch the model off; an admin can re-enable it.
@@ -428,7 +436,8 @@ export function isModelGoneError(err: any): boolean {
     || msg.includes('was retired') || msg.includes('has been retired')
     || msg.includes('no longer available') || msg.includes('no longer supported')
     || msg.includes('has been deprecated') || msg.includes('decommissioned')
-    || /is not available on [a-z]+ cloud/.test(msg);
+    || /is not available on [a-z]+ cloud/.test(msg)
+    || isNoLongerFreeError(err);
 }
 
 /**
@@ -445,7 +454,7 @@ export function applyFailoverPenalty(
   const ms = failoverCooldownMs(err, route);
   setCooldown(route.platform, route.modelId, route.keyId, ms);
   try {
-    if (isPaymentRequiredError(err) || isUpstreamAuthError(err)) {
+    if (!isNoLongerFreeError(err) && (isPaymentRequiredError(err) || isUpstreamAuthError(err))) {
       const models = getDb().prepare('SELECT model_id FROM models WHERE platform = ? AND enabled = 1')
         .all(route.platform) as { model_id: string }[];
       for (const m of models) setCooldown(route.platform, m.model_id, route.keyId, ms);
@@ -456,6 +465,14 @@ export function applyFailoverPenalty(
   } catch (e) {
     console.warn('[Proxy] failover penalty bookkeeping failed:', (e as Error).message);
   }
+}
+
+// The provider accepted the request but didn't answer in time. Its other models
+// usually hang too, so callers skip the whole platform for this request rather
+// than waiting out one timeout per model.
+export function isTimeoutError(err: any): boolean {
+  const msg = (err?.message ?? '').toLowerCase();
+  return msg.includes('aborted') || msg.includes('timeout') || msg.includes('stream stalled');
 }
 
 /** Client-facing text for "every route failed", without blaming the caller's key. */
@@ -500,6 +517,11 @@ proxyRouter.post('/embeddings', async (req: Request, res: Response) => {
     res.status(401).json({ error: { message: 'Invalid API key', type: 'authentication_error' } });
     return;
   }
+  const limitErr = checkUserLimits(auth.user);
+  if (limitErr) {
+    res.status(429).json({ error: { message: limitErr, type: 'rate_limit_error' } });
+    return;
+  }
   const parsed = EmbeddingsBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: { message: 'Invalid request: `input` is required', type: 'invalid_request_error' } });
@@ -507,7 +529,11 @@ proxyRouter.post('/embeddings', async (req: Request, res: Response) => {
   }
   const inputs = Array.isArray(parsed.data.input) ? parsed.data.input : [parsed.data.input];
   try {
-    const result = await runEmbeddings(parsed.data.model, inputs);
+    const result = await runEmbeddings(parsed.data.model, inputs, {
+      billingUserId: auth.user?.userId ?? null,
+      scopeUserId: auth.scopeUserId,
+      useOwnKeys: auth.user?.use_own_keys === 1,
+    });
     res.json({
       object: 'list',
       data: result.vectors.map((values, i) => ({ object: 'embedding', index: i, embedding: values })),
@@ -818,7 +844,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     let route: RouteResult;
     try {
-      route = routeRequest(estimatedTotal, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, hasImage, wantsTools, scopeUserId);
+      route = routeRequest(estimatedTotal, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, hasImage, wantsTools, scopeUserId, undefined, pinnedModelId === null);
     } catch (err: any) {
       // No more models available
       if (lastError) {
@@ -1143,6 +1169,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // Put this model+key on cooldown and try the next one
         const skipId = `${route.platform}:${route.modelId}:${route.keyId}`;
         skipKeys.add(skipId);
+        if (isTimeoutError(err)) skipKeys.add(`${route.platform}:*`);
         applyFailoverPenalty(err, route);
         recordRateLimitHit(route.modelDbId);
         lastError = err;

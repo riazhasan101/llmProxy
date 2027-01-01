@@ -68,6 +68,8 @@ export function initDb(dbPath?: string): Database.Database {
   migrateModelsV21PruneDead(db);
   migrateModelsV22Tools(db);
   migrateModelsV23OpenRouterFree(db);
+  migrateModelsV24NoLongerFree(db);
+  applyQualityFirstRouting(db);
   // After all model migrations: add/refresh paid-equivalent pricing
   // (drives the realistic "Est. savings" analytics stat).
   applyModelPricing(db);
@@ -1784,29 +1786,25 @@ function migrateModelsV22Tools(db: Database.Database) {
  */
 function migrateModelsV23OpenRouterFree(db: Database.Database) {
   const liveChatIds = [
-    'cohere/north-mini-code:free',
     'google/gemma-4-26b-a4b-it:free',
     'google/gemma-4-31b-it:free',
-    'inclusionai/ling-3.0-tiny:free',
-    'nvidia/nemotron-3-nano-30b-a3b:free',
+    'liquid/lfm-3-1.7b:free',
     'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-    'nvidia/nemotron-3-super-120b-a12b:free',
     'nvidia/nemotron-3-ultra-550b-a55b:free',
-    'nvidia/nemotron-nano-12b-v2-vl:free',
-    'nvidia/nemotron-nano-9b-v2:free',
-    'openai/gpt-oss-20b:free',
+    'nvidia/nemotron-3.5-lightning:free',
+    'nvidia/nemotron-3.5-super-vl:free',
     'openrouter/free',
-    'poolside/laguna-s-2.1:free',
-    'poolside/laguna-xs-2.1:free',
+    'particle-ai/particle-1:free',
+    'prime-intellect/intellect-4:free',
+    'recursive/flint-v1.1:free',
+    'scaledown/toolcall:free',
+    'z-ai/glm-5.3:free',
+    '~recursive/flint-latest:free',
+    '~z-ai/glm-latest:free',
   ] as const;
 
   const additions: Array<[string, string, number, number, string, number | null]> = [
     ['nvidia/nemotron-3-ultra-550b-a55b:free', 'Nemotron 3 Ultra 550B (free)', 2, 8, 'Frontier', 1_000_000],
-    ['inclusionai/ling-3.0-tiny:free', 'Ling 3.0 Tiny (free)', 18, 10, 'Medium', 262_144],
-    ['poolside/laguna-s-2.1:free', 'Poolside Laguna S 2.1 (free)', 12, 9, 'Large', 262_144],
-    ['poolside/laguna-xs-2.1:free', 'Poolside Laguna XS 2.1 (free)', 16, 10, 'Medium', 262_144],
-    ['cohere/north-mini-code:free', 'Cohere North Mini Code (free)', 11, 9, 'Large', 256_000],
-    ['nvidia/nemotron-nano-12b-v2-vl:free', 'Nemotron Nano 12B VL (free)', 23, 9, 'Medium', 128_000],
     ['openrouter/free', 'OpenRouter Free Router', 15, 8, 'Large', 200_000],
   ];
 
@@ -1831,16 +1829,71 @@ function migrateModelsV23OpenRouterFree(db: Database.Database) {
     `);
     for (const model of additions) insert.run(...model);
 
-    // V16 runs before this catalog migration on upgrades, so flag the newly
-    // inserted VL model here as well as in V16's durable family rule.
-    db.prepare(`
-      UPDATE models SET supports_vision = 1
-      WHERE platform = 'openrouter'
-        AND LOWER(model_id) LIKE '%nemotron-nano-12b-v2-vl%'
-    `).run();
     backfillFallback(db);
   });
   apply();
+}
+
+// V24 (January 2027): models that stopped being free or were shut down, checked
+// against each provider's own model list, deprecation page or pricing page, and
+// against the errors this gateway was getting. Runs on every start because the
+// older migrations above switch some of these rows on again.
+//   github     GitHub Models was retired on 30 July 2026.
+//   cerebras   the free tier ended in July 2026; requests answer 402.
+//   groq       shut down between July and September 2026.
+//   google     gemini-2.5-flash(-lite) answer 404; the 3.1 preview ended in May.
+//   kilo, opencode, llm7   no longer in the provider's list.
+// Rows are switched off, not deleted: disabled models are never routed or listed,
+// while past usage keeps its names and prices.
+const NO_LONGER_FREE_PLATFORMS = ['github', 'cerebras'];
+const NO_LONGER_FREE: Array<[string, string]> = [
+  ['groq', 'groq/compound'],
+  ['groq', 'groq/compound-mini'],
+  ['groq', 'llama-3.1-8b-instant'],
+  ['groq', 'llama-3.3-70b-versatile'],
+  ['groq', 'meta-llama/llama-4-scout-17b-16e-instruct'],
+  ['groq', 'qwen/qwen3-32b'],
+  ['google', 'gemini-2.5-flash'],
+  ['google', 'gemini-2.5-flash-lite'],
+  ['google', 'gemini-3.1-flash-lite-preview'],
+  ['kilo', 'nvidia/nemotron-3-super-120b-a12b:free'],
+  ['kilo', 'poolside/laguna-m.1:free'],
+  ['kilo', 'poolside/laguna-xs.2:free'],
+  ['kilo', 'stepfun/step-3.7-flash:free'],
+  ['opencode', 'deepseek-v4-flash-free'],
+  ['opencode', 'mimo-v2.5-free'],
+  ['opencode', 'nemotron-3-super-free'],
+  ['llm7', 'codestral-latest'],
+];
+
+function migrateModelsV24NoLongerFree(db: Database.Database) {
+  db.transaction(() => {
+    const remove = (where: string, ...params: string[]) =>
+      db.prepare(`UPDATE models SET enabled = 0 WHERE ${where}`).run(...params);
+    for (const platform of NO_LONGER_FREE_PLATFORMS) remove('platform = ?', platform);
+    for (const [platform, modelId] of NO_LONGER_FREE) remove('platform = ? AND model_id = ?', platform, modelId);
+
+    // V16 resets the vision flags on every start. These accept images according
+    // to the providers' own lists.
+    db.prepare(`
+      UPDATE models SET supports_vision = 1
+      WHERE (platform = 'openrouter' AND (
+              LOWER(model_id) LIKE 'google/gemma-4%'
+              OR LOWER(model_id) LIKE '%nemotron-3-nano-omni%'
+              OR LOWER(model_id) LIKE '%nemotron-3.5-super-vl%'
+              OR model_id IN ('openrouter/free', 'particle-ai/particle-1:free')))
+         OR (platform = 'groq' AND LOWER(model_id) LIKE 'qwen/qwen3.8-27b%')
+    `).run();
+  })();
+}
+
+// Switch an existing install to best-model-first once. Later choices made on the
+// dashboard are kept.
+function applyQualityFirstRouting(db: Database.Database) {
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'quality_first_applied'").get()) return;
+  const set = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  set.run('routing_strategy', 'quality');
+  set.run('quality_first_applied', '1');
 }
 
 // Images V1 (August 2026): text-to-image catalog. Unlike embeddings, image
@@ -1970,7 +2023,7 @@ function ensureUnifiedKey(db: Database.Database) {
   if (!existing) {
     const key = `rizoticllm-${crypto.randomBytes(24).toString('hex')}`;
     db.prepare("INSERT INTO settings (key, value) VALUES ('unified_api_key', ?)").run(key);
-    console.log(`\n  Your unified API key: ${key}\n`);
+    console.log('\n  A unified API key was created. See it in the dashboard under Settings → API Keys.\n');
   }
 }
 

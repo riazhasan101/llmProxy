@@ -64,6 +64,12 @@ describe('Empty-completion failover', () => {
 
     const db = getDb();
     setRoutingStrategy('priority');
+    // Cooldowns also live in memory across tests, so give the chain enough models.
+    for (let i = 0; i < 20; i++) {
+      const id = db.prepare("INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label, monthly_token_budget, enabled, supports_tools) VALUES ('groq', ?, ?, 50, 5, 'Medium', '~6M', 1, 1)")
+        .run(`spare-${i}`, `Spare ${i}`).lastInsertRowid;
+      db.prepare('INSERT INTO fallback_config (model_db_id, priority, enabled) VALUES (?, ?, 1)').run(id, 9000 + i);
+    }
     const { encrypted, iv, authTag } = encrypt('test-key');
     db.prepare(`
       INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)

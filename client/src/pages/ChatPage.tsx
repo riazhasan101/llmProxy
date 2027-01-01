@@ -8,6 +8,9 @@ import { Markdown } from '@/components/markdown'
 import { useNavigate } from 'react-router-dom'
 import { isImageGenerationIntent } from '@/lib/image-intent'
 import { useInstallApp } from '@/lib/install-app'
+import { Paperclip } from 'lucide-react'
+import { ChatAttachments } from '@/components/chat-attachments'
+import { ACCEPTED_FILES, AttachmentError, MAX_ATTACHMENTS, readAttachment, toApiMessages, type Attachment } from '@/lib/attachments'
 
 const isWide = () => window.matchMedia('(min-width: 768px)').matches
 
@@ -22,6 +25,7 @@ interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   meta?: ChatMeta
+  attachments?: Attachment[]
   image?: {
     dataUrl: string
     prompt: string
@@ -87,9 +91,24 @@ function persistSessions(userId: number | string | null | undefined, sessions: C
   // but never fill localStorage or replay them into a later text-model request.
   const textOnly = sessions.map(session => ({
     ...session,
-    messages: session.messages.map(({ image: _image, ...message }) => message),
+    messages: session.messages.map(({ image: _image, ...message }): ChatMessage => ({
+      ...message,
+      attachments: message.attachments?.map(a => (a.kind === 'image' ? { ...a, dataUrl: '' } : a)),
+    })),
   }))
-  localStorage.setItem(sessionStorageKey(userId), JSON.stringify(textOnly))
+  try {
+    localStorage.setItem(sessionStorageKey(userId), JSON.stringify(textOnly))
+  } catch {
+    // Storage is full: keep the conversations and drop the text of attached files.
+    const slim = textOnly.map(session => ({
+      ...session,
+      messages: session.messages.map(m => ({
+        ...m,
+        attachments: m.attachments?.map(a => (a.kind === 'text' ? { ...a, text: '[no longer stored]' } : a)),
+      })),
+    }))
+    try { localStorage.setItem(sessionStorageKey(userId), JSON.stringify(slim)) } catch { /* history stays in memory */ }
+  }
 }
 
 const ChatPage: FC = () => {
@@ -104,6 +123,10 @@ const ChatPage: FC = () => {
   const [loading, setLoading] = useState<boolean>(false)
   const [selectedModel, setSelectedModel] = useState<string>('auto')
   const [composerMode, setComposerMode] = useState<'text' | 'image'>('text')
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [reading, setReading] = useState<boolean>(false)
+  const [attachError, setAttachError] = useState<string>('')
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -228,16 +251,36 @@ const ChatPage: FC = () => {
       if (s.id !== activeSessionId) return s
       const updated: ChatSession = { ...s, messages }
       if (messages.length === 1 && messages[0].role === 'user' && s.title === 'New chat') {
-        const slice = messages[0].content.slice(0, 40)
+        const slice = (messages[0].content || messages[0].attachments?.[0]?.name || '').slice(0, 40)
         updated.title = slice.length < 40 ? slice : slice + '\u2026'
       }
       return updated
     }))
   }, [messages, activeSessionId])
 
+  const addFiles = async (files: File[]) => {
+    if (files.length === 0 || reading) return
+    setReading(true)
+    setAttachError('')
+    const added: Attachment[] = []
+    const errors: string[] = []
+    for (const file of files) {
+      try {
+        added.push(...await readAttachment(file))
+      } catch (err) {
+        errors.push(err instanceof AttachmentError ? err.message : `${file.name}: this file couldn't be read.`)
+      }
+    }
+    const room = MAX_ATTACHMENTS - attachments.length
+    if (added.length > room) errors.push(`You can attach up to ${MAX_ATTACHMENTS} files or pages at a time.`)
+    setAttachments(prev => [...prev, ...added].slice(0, MAX_ATTACHMENTS))
+    setAttachError(errors.join(' '))
+    setReading(false)
+  }
+
   const send = async () => {
     const text = input.trim()
-    if (!text || loading) return
+    if ((!text && attachments.length === 0) || loading || reading) return
 
     let sid: string | null = activeSessionId
     if (!sid) {
@@ -250,15 +293,18 @@ const ChatPage: FC = () => {
       sid = id
     }
 
-    const userMsg: ChatMessage = { role: 'user', content: text }
+    const userMsg: ChatMessage = { role: 'user', content: text, ...(attachments.length ? { attachments } : {}) }
     const next: ChatMessage[] = [...messages, userMsg]
     setMessages(next)
     setInput('')
+    setAttachments([])
+    setAttachError('')
     setLoading(true)
     setTimeout(() => inputRef.current?.focus(), 0)
 
     try {
-      const generateImage = composerMode === 'image' || isImageGenerationIntent(text)
+      // A question about an attached picture is chat, not a request for a new one.
+      const generateImage = attachments.length === 0 && (composerMode === 'image' || isImageGenerationIntent(text))
       if (generateImage) {
         const start = performance.now()
         const response = await apiFetch<{
@@ -299,7 +345,7 @@ const ChatPage: FC = () => {
       const body: Record<string, unknown> = {
         // Deliberately only send text. Generated data URLs never enter LLM
         // context on follow-up turns.
-        messages: next.map((m: ChatMessage) => ({ role: m.role, content: m.content })),
+        messages: toApiMessages(next),
       }
       if (selectedModel !== 'auto') body.model = selectedModel
 
@@ -478,7 +524,12 @@ const ChatPage: FC = () => {
                         msg.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-muted'
                       }`}
                     >
-                      {msg.role === 'assistant' ? <Markdown>{msg.content}</Markdown> : <div className="whitespace-pre-wrap">{msg.content}</div>}
+                      {msg.role === 'assistant' ? <Markdown>{msg.content}</Markdown> : (
+                        <div className="space-y-2">
+                          <ChatAttachments items={msg.attachments ?? []} />
+                          {msg.content && <div className="whitespace-pre-wrap">{msg.content}</div>}
+                        </div>
+                      )}
                       {msg.image && (
                         <div className="mt-3 space-y-2">
                           <img
@@ -531,9 +582,42 @@ const ChatPage: FC = () => {
           </div>
         </div>
 
-        <div className="shrink-0 border-t bg-background/80 px-4 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/70">
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => { e.preventDefault(); void addFiles(Array.from(e.dataTransfer.files)) }}
+          className="shrink-0 border-t bg-background/80 px-4 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/70">
           <div className="mx-auto max-w-3xl">
+            {(attachments.length > 0 || reading) && (
+              <div className="mb-3 flex items-center gap-3">
+                <ChatAttachments items={attachments} onRemove={(i) => setAttachments(prev => prev.filter((_, n) => n !== i))} />
+                {reading && <span className="text-xs text-muted-foreground">Reading file…</span>}
+              </div>
+            )}
+            {attachError && <p role="alert" className="mb-2 text-xs text-destructive">{attachError}</p>}
             <div className="flex items-end gap-2 rounded-2xl border bg-background px-4 py-3 shadow-sm">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept={ACCEPTED_FILES}
+                className="hidden"
+                onChange={(e) => {
+                  void addFiles(Array.from(e.target.files ?? []))
+                  e.target.value = '' // lets the same file be picked again
+                }}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="shrink-0 rounded-xl"
+                disabled={reading}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Attach files or images"
+                title="Attach files or images"
+              >
+                <Paperclip className="size-4" />
+              </Button>
               <Button
                 type="button"
                 variant={composerMode === 'image' ? 'default' : 'ghost'}
@@ -551,6 +635,12 @@ const ChatPage: FC = () => {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={onKeyDown}
+                onPaste={(e) => {
+                  const files = Array.from(e.clipboardData.files)
+                  if (files.length === 0) return
+                  e.preventDefault()
+                  void addFiles(files)
+                }}
                 placeholder={composerMode === 'image' ? 'Describe the image to generate…' : 'Message…'}
                 rows={1}
                 className="min-h-[24px] max-h-[160px] flex-1 resize-none min-w-0 overflow-y-auto bg-transparent text-base md:text-sm focus:outline-none placeholder:text-muted-foreground"
@@ -562,7 +652,7 @@ const ChatPage: FC = () => {
                   el.style.overflow = el.scrollHeight > 160 ? 'auto' : 'hidden'
                 }}
               />
-              <Button onClick={send} disabled={loading || !input.trim()} size="sm" className="rounded-xl">
+              <Button onClick={send} disabled={loading || reading || (!input.trim() && attachments.length === 0)} size="sm" className="rounded-xl">
                 {loading ? '...' : 'Send'}
               </Button>
             </div>

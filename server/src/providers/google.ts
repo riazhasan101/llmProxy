@@ -1,3 +1,4 @@
+import { fetchPublicImage } from '../lib/safe-fetch.js';
 import type {
   ChatMessage,
   ChatCompletionResponse,
@@ -162,9 +163,9 @@ function extractImageUrl(block: unknown): string | undefined {
 
 // Convert an image URL to a Gemini inlineData part. Handles base64 `data:` URLs
 // directly; for `http(s)` URLs we fetch and inline because the Gemini API does
-// not fetch external URLs itself. Fetching a user-supplied URL is a minor SSRF
-// surface, acceptable for a single-user self-hosted proxy; we still restrict to
-// http/https and cap the size. Returns null (part skipped) on any failure.
+// not fetch external URLs itself. The URL comes from an API user, so it goes
+// through fetchPublicImage, which refuses private/internal addresses, caps the
+// size and only accepts images. Returns null (part skipped) on any failure.
 async function imageUrlToInlineData(url: string): Promise<{ mimeType: string; data: string } | null> {
   const dataMatch = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(url);
   if (dataMatch) {
@@ -178,12 +179,8 @@ async function imageUrlToInlineData(url: string): Promise<{ mimeType: string; da
   }
   if (/^https?:\/\//i.test(url)) {
     try {
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length === 0 || buf.length > MAX_IMAGE_BYTES) return null;
-      const mimeType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg';
-      return { mimeType, data: buf.toString('base64') };
+      const { contentType, body } = await fetchPublicImage(url, { maxBytes: MAX_IMAGE_BYTES });
+      return body.length > 0 ? { mimeType: contentType, data: body.toString('base64') } : null;
     } catch {
       return null;
     }
