@@ -4,12 +4,13 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { ChatMessage, ModelListRow } from '@rizoticllm/shared/types.js';
 import { routeRequest, recordRateLimitHit, recordSuccess, hasEnabledVisionModel, hasEnabledToolsModel, type RouteResult } from '../services/router.js';
-import { recordRequest, recordTokens, setCooldown, getCooldownDurationForLimit, PAYMENT_REQUIRED_COOLDOWN_MS } from '../services/ratelimit.js';
+import { recordRequest, recordTokens, setCooldown, isOnCooldown, getCooldownDurationForLimit, PAYMENT_REQUIRED_COOLDOWN_MS } from '../services/ratelimit.js';
 import { pruneRequestAnalytics } from '../services/request-retention.js';
 import { runEmbeddings, EmbeddingsError } from '../services/embeddings.js';
 import { runImageGeneration, ImagesError } from '../services/images.js';
 import { getDb } from '../db/index.js';
 import { contentToString, messageHasImage, normalizeOutboundContent } from '../lib/content.js';
+import { withFirstAnswerDeadline } from '../lib/first-answer.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { estimatePromptTokens } from '../lib/token-estimate.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
@@ -440,6 +441,24 @@ export function isModelGoneError(err: any): boolean {
     || isNoLongerFreeError(err);
 }
 
+// After a provider hangs, leave it alone this long, so that one slow spell costs
+// one question a wait and not every question.
+const TIMEOUT_COOLDOWN_MS = 10 * 60 * 1000;
+// Providers that run all their models themselves: when one hangs, the rest
+// usually do too. Gateways (OpenRouter, Hugging Face…) only lose the one model.
+const HANGS_AS_A_WHOLE = new Set(['google', 'zhipu']);
+
+// How long an auto-routed chat waits for the first word before trying the next
+// model. Only the first few models are held to it, so that when everything is
+// slow the later ones still get their full time and the user gets an answer.
+const FIRST_ANSWER_MS = 10_000;
+const FIRST_ANSWER_ATTEMPTS = 2;
+
+/** Images and long inputs take longer to read before the first word. */
+export function firstAnswerDeadlineMs(inputTokens: number, hasImage: boolean): number {
+  return FIRST_ANSWER_MS + (hasImage ? 8_000 : 0) + Math.min(15_000, Math.floor(inputTokens / 2_000) * 1_000);
+}
+
 /**
  * Side effects of a retryable failure: cool the model+key down, and
  *  - payment (402) or rejected-key (401/403) errors are about the KEY, so
@@ -451,10 +470,22 @@ export function applyFailoverPenalty(
   err: any,
   route: { platform: string; modelId: string; keyId: number; modelDbId: number; rpdLimit?: number | null; tpdLimit?: number | null },
 ): void {
-  const ms = failoverCooldownMs(err, route);
+  const timedOut = isTimeoutError(err);
+  const ms = timedOut
+    ? Math.max(TIMEOUT_COOLDOWN_MS, failoverCooldownMs(err, route))
+    : failoverCooldownMs(err, route);
   setCooldown(route.platform, route.modelId, route.keyId, ms);
   try {
-    if (!isNoLongerFreeError(err) && (isPaymentRequiredError(err) || isUpstreamAuthError(err))) {
+    if (timedOut) {
+      // Otherwise the next question waits on the provider's next model instead.
+      if (HANGS_AS_A_WHOLE.has(route.platform)) {
+        const models = getDb().prepare('SELECT model_id FROM models WHERE platform = ? AND enabled = 1')
+          .all(route.platform) as { model_id: string }[];
+        for (const m of models) {
+          if (!isOnCooldown(route.platform, m.model_id, route.keyId)) setCooldown(route.platform, m.model_id, route.keyId, TIMEOUT_COOLDOWN_MS);
+        }
+      }
+    } else if (!isNoLongerFreeError(err) && (isPaymentRequiredError(err) || isUpstreamAuthError(err))) {
       const models = getDb().prepare('SELECT model_id FROM models WHERE platform = ? AND enabled = 1')
         .all(route.platform) as { model_id: string }[];
       for (const m of models) setCooldown(route.platform, m.model_id, route.keyId, ms);
@@ -840,8 +871,15 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // Retry loop: on 429/rate limit, skip that model+key and try the next one
   const skipKeys = new Set<string>();
   let lastError: any = null;
+  // Tool-calling clients are agents: full thinking, and no first-word deadline
+  // because a tool call arrives in one piece at the end.
+  const quick = pinnedModelId === null && !wantsTools;
+  let slowAttempts = 0;
 
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    // Timed per attempt, so a slow model's wait is not logged against the one
+    // that answered after it.
+    const start = Date.now();
     let route: RouteResult;
     try {
       route = routeRequest(estimatedTotal, skipKeys.size > 0 ? skipKeys : undefined, preferredModel, hasImage, wantsTools, scopeUserId, undefined, pinnedModelId === null);
@@ -920,10 +958,13 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         const writeChunk = (c: unknown) => res.write(`data: ${JSON.stringify(c)}\n\n`);
 
         try {
-          const gen = route.provider.streamChatCompletion(
+          const upstream = route.provider.streamChatCompletion(
             route.apiKey, messages, route.modelId,
-            { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls },
+            { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, quick },
           );
+          const gen = quick && slowAttempts < FIRST_ANSWER_ATTEMPTS
+            ? withFirstAnswerDeadline(upstream, firstAnswerDeadlineMs(estimatedInputTokens, hasImage), () => headerSent || heldText.length > 0)
+            : upstream;
 
           for await (const chunk of gen) {
             const anyChunk = chunk as Record<string, any>;
@@ -1089,7 +1130,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       } else {
         const result = await route.provider.chatCompletion(
           route.apiKey, messages, route.modelId,
-          { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls },
+          { temperature, max_tokens, top_p, tools, tool_choice, parallel_tool_calls, quick },
         );
 
         // Empty completion (no text, no tool calls) → fail over rather than
@@ -1169,7 +1210,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         // Put this model+key on cooldown and try the next one
         const skipId = `${route.platform}:${route.modelId}:${route.keyId}`;
         skipKeys.add(skipId);
-        if (isTimeoutError(err)) skipKeys.add(`${route.platform}:*`);
+        if (isTimeoutError(err)) {
+          // Custom models can live on separate servers, so only the one is skipped.
+          if (route.platform !== 'custom') skipKeys.add(`${route.platform}:*`);
+          slowAttempts++;
+        }
         applyFailoverPenalty(err, route);
         recordRateLimitHit(route.modelDbId);
         lastError = err;

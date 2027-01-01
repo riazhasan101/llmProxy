@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, type FC, type CSSPrope
 import { Menu, Plus, MessageSquare, Trash2, Settings, ChevronLeft, LogOut, User, Image as ImageIcon, Download, Smartphone } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from '@/lib/api'
+import { readChatStream } from '@/lib/chat-stream'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Markdown } from '@/components/markdown'
@@ -128,6 +129,7 @@ const ChatPage: FC = () => {
   const [attachError, setAttachError] = useState<string>('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const activeSessionRef = useRef<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   const { data: userInfo } = useQuery<{ user: { id: number; email: string; role: string } }>({
@@ -243,7 +245,18 @@ const ChatPage: FC = () => {
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages.length])
+
+  // While an answer is being written, follow it only if the reader is still at
+  // the bottom, so scrolling up to reread isn't undone.
+  useEffect(() => {
+    const end = messagesEndRef.current
+    if (end && end.getBoundingClientRect().top < window.innerHeight + 120) end.scrollIntoView()
   }, [messages])
+
+  useEffect(() => {
+    activeSessionRef.current = activeSessionId
+  }, [activeSessionId])
 
   useEffect(() => {
     if (!activeSessionId) return
@@ -290,7 +303,14 @@ const ChatPage: FC = () => {
       const ns: ChatSession = { id, title: 'New chat', messages: [], createdAt: Date.now() }
       setSessions((prev: ChatSession[]) => [ns, ...prev])
       setActiveSessionId(id)
+      activeSessionRef.current = id
       sid = id
+    }
+    const chatId = sid
+    // The reader may open another chat while this one is being answered.
+    const showMessages = (list: ChatMessage[]) => {
+      if (activeSessionRef.current === chatId) setMessages(list)
+      else setSessions(prev => prev.map(s => (s.id === chatId ? { ...s, messages: list } : s)))
     }
 
     const userMsg: ChatMessage = { role: 'user', content: text, ...(attachments.length ? { attachments } : {}) }
@@ -330,7 +350,7 @@ const ChatPage: FC = () => {
             latency: Math.round(performance.now() - start),
           },
         }
-        setMessages([...next, assistant])
+        showMessages([...next, assistant])
         return
       }
 
@@ -338,7 +358,7 @@ const ChatPage: FC = () => {
       const ak = chatApiKey
       if (ak) headers['Authorization'] = `Bearer ${ak}`
       else {
-        setMessages([...next, { role: 'assistant', content: 'Error: No personal API key yet. Wait for admin approval, or open My Account.' }])
+        showMessages([...next, { role: 'assistant', content: 'Error: No personal API key yet. Wait for admin approval, or open My Account.' }])
         return
       }
 
@@ -346,46 +366,41 @@ const ChatPage: FC = () => {
         // Deliberately only send text. Generated data URLs never enter LLM
         // context on follow-up turns.
         messages: toApiMessages(next),
+        stream: true,
       }
       if (selectedModel !== 'auto') body.model = selectedModel
 
       const base = import.meta.env.BASE_URL.replace(/\/$/, '')
       const start = performance.now()
       const res = await fetch(`${base}/v1/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body) })
-      const latency = Math.round(performance.now() - start)
       const routedVia = res.headers.get('X-Routed-Via')
       const fallbackAttempts = res.headers.get('X-Fallback-Attempts')
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: { message: `HTTP ${res.status}` } }))
-        setMessages([...next, { role: 'assistant', content: `Error: ${err.error?.message ?? 'Unknown error'}` }])
+        showMessages([...next, { role: 'assistant', content: `Error: ${err.error?.message ?? 'Unknown error'}` }])
         return
       }
 
-      const data = (await res.json()) as {
-        choices?: { message?: { content?: string } }[]
-        _routed_via?: { platform: string; model: string }
+      const meta: ChatMeta = {
+        platform: routedVia?.split('/')[0],
+        model: routedVia?.split('/').slice(1).join('/'),
+        fallbackAttempts: fallbackAttempts ? parseInt(fallbackAttempts, 10) : undefined,
       }
-      const content = data.choices?.[0]?.message?.content ?? JSON.stringify(data, null, 2)
-      const via = data._routed_via ?? (typeof routedVia === 'string' ? {
-        platform: routedVia.split('/')[0],
-        model: routedVia.split('/').slice(1).join('/'),
-      } : undefined)
-
-      const assistant: ChatMessage = {
+      let lastPaint = 0
+      const answer = await readChatStream(res, textSoFar => {
+        if (performance.now() - lastPaint < 100) return
+        lastPaint = performance.now()
+        showMessages([...next, { role: 'assistant', content: textSoFar, meta }])
+      })
+      showMessages([...next, {
         role: 'assistant',
-        content,
-        meta: {
-          platform: via?.platform,
-          model: via?.model,
-          latency,
-          fallbackAttempts: fallbackAttempts ? parseInt(fallbackAttempts, 10) : undefined,
-        },
-      }
-      setMessages([...next, assistant])
+        content: answer || 'Error: The model sent an empty answer. Please try again.',
+        meta: { ...meta, latency: Math.round(performance.now() - start) },
+      }])
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unknown error'
-      setMessages([...next, { role: 'assistant', content: `Error: ${msg}` }])
+      showMessages([...next, { role: 'assistant', content: `Error: ${msg}` }])
     } finally {
       setLoading(false)
       if (isWide()) setTimeout(() => inputRef.current?.focus(), 0)
@@ -565,7 +580,7 @@ const ChatPage: FC = () => {
                     </div>
                   </div>
                 ))}
-                {loading && (
+                {loading && messages[messages.length - 1]?.role === 'user' && (
                   <div className="flex justify-start">
                     <div className="bg-muted rounded-2xl px-5 py-4">
                       <div className="flex gap-1.5">

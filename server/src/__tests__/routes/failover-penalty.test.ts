@@ -56,4 +56,14 @@ describe('failover penalties', () => {
     expect(isOnCooldown('mistral', models[1].model_id, 78)).toBe(false); // other keys unaffected
     expect((db.prepare('SELECT enabled FROM models WHERE id=?').get(models[0].id) as any).enabled).toBe(1); // not retired
   });
+
+  it('rests a whole provider after it hangs, but only the one model on a gateway', () => {
+    const db = getDb();
+    for (const [platform, whole] of [['google', true], ['openrouter', false]] as const) {
+      const [m, other] = db.prepare('SELECT id, model_id FROM models WHERE platform=? AND enabled=1').all(platform) as any[];
+      applyFailoverPenalty(new Error('no answer within 10000ms (timeout)'), { platform, modelId: m.model_id, keyId: 91, modelDbId: m.id });
+      expect(isOnCooldown(platform, m.model_id, 91)).toBe(true);
+      expect(isOnCooldown(platform, other.model_id, 91)).toBe(whole);
+    }
+  });
 });

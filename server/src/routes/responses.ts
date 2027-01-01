@@ -669,7 +669,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
 
       if (isRetryableError(err)) {
         skipKeys.add(`${route.platform}:${route.modelId}:${route.keyId}`);
-        if (isTimeoutError(err)) skipKeys.add(`${route.platform}:*`);
+        if (isTimeoutError(err) && route.platform !== 'custom') skipKeys.add(`${route.platform}:*`);
         applyFailoverPenalty(err, route);
         recordRateLimitHit(route.modelDbId);
         lastError = err;
