@@ -147,6 +147,9 @@ export function createApp() {
 
   // Serve client static files (after API error handler).
   app.use(express.static(clientDist));
+  // Dot-folders are skipped above; Android reads /.well-known/assetlinks.json
+  // to trust the app in android/.
+  app.use('/.well-known', express.static(path.join(clientDist, '.well-known')));
   // SPA fallback — serve index.html for non-API routes
   app.use((req, res, next) => {
     if (req.path.startsWith('/api/') || req.path.startsWith('/v1/')) {

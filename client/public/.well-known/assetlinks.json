@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.rizotic.llm",
+      "sha256_cert_fingerprints": ["87:75:33:D4:2E:77:B5:0B:02:2D:11:3B:8C:95:B9:BC:AF:73:14:A1:94:5C:6C:94:8F:DF:C7:0E:83:B8:02:87"]
+    }
+  }
+]
