@@ -334,6 +334,15 @@ function extractText(parts: GeminiPart[] | undefined): string | null {
   return text.length > 0 ? text : null;
 }
 
+// Gemini 3 and later think before answering, at 'medium' or 'high' unless told
+// otherwise, which costs many seconds on a simple chat question. 'low' is
+// accepted by every one of them (ai.google.dev/gemini-api/docs/thinking);
+// Flash-Lite already defaults to minimal, and older models reject the field.
+export function thinkingConfigFor(modelId: string, quick?: boolean): { thinkingLevel: 'low' } | undefined {
+  if (!quick || /lite|robotics|image|tts|live/.test(modelId)) return undefined;
+  return /^gemini-([3-9]|flash-latest|pro-latest)/.test(modelId) ? { thinkingLevel: 'low' } : undefined;
+}
+
 export class GoogleProvider extends BaseProvider {
   readonly platform = 'google' as const;
   readonly name = 'Google AI Studio';
@@ -352,6 +361,7 @@ export class GoogleProvider extends BaseProvider {
         temperature: options?.temperature,
         maxOutputTokens: options?.max_tokens,
         topP: options?.top_p,
+        thinkingConfig: thinkingConfigFor(modelId, options?.quick),
       },
       tools: toGeminiTools(options?.tools),
       toolConfig: toGeminiToolConfig(options?.tool_choice),
@@ -415,6 +425,7 @@ export class GoogleProvider extends BaseProvider {
         temperature: options?.temperature,
         maxOutputTokens: options?.max_tokens,
         topP: options?.top_p,
+        thinkingConfig: thinkingConfigFor(modelId, options?.quick),
       },
       tools: toGeminiTools(options?.tools),
       toolConfig: toGeminiToolConfig(options?.tool_choice),

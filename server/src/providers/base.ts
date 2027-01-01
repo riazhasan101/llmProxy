@@ -19,6 +19,8 @@ export interface CompletionOptions {
   tools?: ChatToolDefinition[];
   tool_choice?: ChatToolChoice;
   parallel_tool_calls?: boolean;
+  /** Prefer a fast answer: ask thinking models to think less. */
+  quick?: boolean;
 }
 
 export abstract class BaseProvider {
